@@ -134,6 +134,13 @@
         text-align: center;
         margin-bottom: 10px;
       }
+      .comparison-button .members {
+        flex: 0 0 auto;
+        font-size: 14px;
+        text-align: center;
+        margin-bottom: 10px;
+        opacity: 0.85;
+      }
       .comparison-button .image-container {
         flex: 1 1 auto;
         width: 100%;
@@ -260,6 +267,8 @@
             <label><input type="checkbox" id="pausedCheckbox"> Paused</label>
             <label><input type="checkbox" id="droppedCheckbox"> Dropped</label>
             <label><input type="checkbox" id="includeImagesCheckbox"> Include Images</label>
+            <label title="Rank a series (its seasons, prequels, sequels and movies) as one entry, using the average of their scores">
+              <input type="checkbox" id="groupSequelsCheckbox"> Group Prequels/Sequels</label>
           </div>
           <div class="format-filters">
             <fieldset id="animeFormatFilters">
@@ -387,9 +396,16 @@ from pyodide.ffi import create_proxy
 ANILIST_API_URL = "https://graphql.anilist.co/"
 STORAGE_KEY = "aniRankerState"
 
-# Each item is a [id, title, cover, score, season, seasonYear] list.
-# (This shape is kept as-is so previously saved progress still loads.)
-ID, TITLE, COVER, SCORE, SEASON, YEAR = range(6)
+# Each item is a [id, title, cover, score, season, seasonYear] list. A grouped
+# series has a 7th field: the titles of its entries, first to last.
+# (The first six fields are kept as-is so previously saved progress still loads.)
+ID, TITLE, COVER, SCORE, SEASON, YEAR, MEMBERS = range(7)
+
+# AniList relation types that join entries into one series when grouping.
+# Side stories are included because AniList files many movies and OVAs that
+# way (e.g. the K-On! movie is a side story of K-On!!); PARENT is the reverse link.
+SERIES_RELATIONS = {"PREQUEL", "SEQUEL", "SIDE_STORY", "PARENT"}
+SEASON_ORDER = {"WINTER": 0, "SPRING": 1, "SUMMER": 2, "FALL": 3}
 
 # List-status checkbox -> AniList statuses it includes
 STATUS_CHECKBOXES = {
@@ -424,6 +440,7 @@ CHECKBOX_DEFAULTS = {
     "pausedCheckbox": False,
     "droppedCheckbox": False,
     "includeImagesCheckbox": False,
+    "groupSequelsCheckbox": False,
     **{cb: True for formats in FORMAT_CHECKBOXES.values() for cb in formats},
 }
 
@@ -487,7 +504,8 @@ class AniMangaRanker:
         return (
             "query ($name: String) { "
             "MediaListCollection(userName: $name, type: " + media_type + ", status: " + status + ") { "
-            "lists { entries { score media { id title { english romaji } coverImage { extraLarge } season seasonYear format } } } } }"
+            "lists { entries { score media { id title { english romaji } coverImage { extraLarge } season seasonYear format "
+            "relations { edges { relationType node { id } } } } } } } }"
         )
 
     def get_selected_statuses(self):
@@ -504,7 +522,9 @@ class AniMangaRanker:
             self.set_text("progressLabel", "No list statuses selected!")
             return []
         formats = self.get_selected_formats(media_type)
-        results = []
+        group_sequels = self.is_checked("groupSequelsCheckbox")
+        buckets = []      # One list of items per status, in status order
+        related = {}      # media id -> ids of its prequels/sequels
         seen = set()
         for status in statuses:
             payload = {"query": self.build_query(media_type, status), "variables": {"name": username}}
@@ -533,19 +553,33 @@ class AniMangaRanker:
                     if media_id in seen:
                         continue
                     seen.add(media_id)
+                    # Every list entry can link a series together, even one whose
+                    # format is filtered out (e.g. an OVA between two seasons).
+                    related[media_id] = [
+                        edge["node"]["id"]
+                        for edge in (media.get("relations") or {}).get("edges", [])
+                        if edge.get("relationType") in SERIES_RELATIONS and edge.get("node")
+                    ]
                     # Only include formats the user selected
                     if media.get("format") not in formats:
                         continue
                     titles = media.get("title", {})
-                    status_items.append((
+                    status_items.append([
                         media_id,
                         titles.get("english") or titles.get("romaji") or "Unknown",
                         media.get("coverImage", {}).get("extraLarge", ""),
                         entry.get("score", 0),
                         media.get("season"),
                         media.get("seasonYear"),
-                    ))
+                    ])
+            buckets.append(status_items)
 
+        if group_sequels:
+            await self.fetch_missing_links(related)
+            buckets = self.group_series(buckets, related)
+
+        results = []
+        for status_items in buckets:
             # Highest score first; entries with the same score are shuffled among themselves.
             status_items.sort(key=lambda item: item[SCORE], reverse=True)
             for _, group in groupby(status_items, key=lambda item: item[SCORE]):
@@ -553,6 +587,86 @@ class AniMangaRanker:
                 random.shuffle(group)
                 results.extend(group)
         return results
+
+    async def fetch_missing_links(self, related, batch_size=50):
+        """Add the prequel/sequel links of entries that are not on the list.
+
+        This lets a series join up across one missing entry, e.g. season 1 and
+        a movie that AniList only links to season 2.
+        """
+        missing = sorted({other for others in list(related.values()) for other in others
+                          if other not in related})
+        query = ("query ($ids: [Int]) { Page(perPage: " + str(batch_size) + ") { "
+                 "media(id_in: $ids) { id relations { edges { relationType node { id } } } } } }")
+        for start in range(0, len(missing), batch_size):
+            ids = missing[start:start + batch_size]
+            try:
+                response = await pyfetch(
+                    url=ANILIST_API_URL,
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                    body=json.dumps({"query": query, "variables": {"ids": ids}}),
+                )
+                if not response.ok:
+                    console.log(f"Error fetching related entries: {response.status}")
+                    return
+                data = await response.json()
+            except Exception as e:
+                console.log(f"Error fetching related entries: {e}")
+                return
+            for media in ((data.get("data") or {}).get("Page") or {}).get("media") or []:
+                related[media["id"]] = [
+                    edge["node"]["id"]
+                    for edge in (media.get("relations") or {}).get("edges", [])
+                    if edge.get("relationType") in SERIES_RELATIONS and edge.get("node")
+                ]
+
+    @staticmethod
+    def group_series(buckets, related):
+        """Merge entries linked by prequel/sequel relations into one item per series.
+
+        A series is placed in the bucket (status) of its first-listed entry. Its
+        title, cover, season and year come from its earliest entry, and its score
+        is the average of its scored entries.
+        """
+        # Union-find over every fetched entry, linked by relations between them.
+        parent = {media_id: media_id for media_id in related}
+
+        def find(media_id):
+            while parent[media_id] != media_id:
+                parent[media_id] = parent[parent[media_id]]
+                media_id = parent[media_id]
+            return media_id
+
+        for media_id, others in related.items():
+            for other in others:
+                if other in parent:
+                    parent[find(other)] = find(media_id)
+
+        series = {}       # root id -> its items
+        home_bucket = {}  # root id -> index of the bucket it goes in
+        for b, status_items in enumerate(buckets):
+            for item in status_items:
+                root = find(item[ID])
+                series.setdefault(root, []).append(item)
+                home_bucket.setdefault(root, b)
+
+        def release_order(item):
+            return (item[YEAR] or 9999, SEASON_ORDER.get(item[SEASON] or "", 4), item[ID])
+
+        grouped = [[] for _ in buckets]
+        for root, items in series.items():
+            if len(items) == 1:
+                merged = items[0]
+            else:
+                items.sort(key=release_order)
+                first = items[0]
+                scores = [item[SCORE] for item in items if item[SCORE]]
+                average = round(sum(scores) / len(scores), 1) if scores else 0
+                merged = [first[ID], first[TITLE], first[COVER],
+                          average, first[SEASON], first[YEAR], [item[TITLE] for item in items]]
+            grouped[home_bucket[root]].append(merged)
+        return grouped
 
     # ---------- Tournament / comparison logic ----------
     def estimated_unsorted_comparisons_remaining(self):
@@ -568,9 +682,11 @@ class AniMangaRanker:
         return (self.low_index + self.high_index) // 2
 
     def calculate_mid(self):
-        # Uses the offset until the search is expanded to the top of the list;
-        # after expansion, uses the arithmetic midpoint.
-        if self.initial_low_bound is not None and self.initial_low_bound > 0 and self.low_index == 0:
+        # Uses the offset while searching the bottom window; once the search has
+        # expanded above it (high bound at or above the window's top), always
+        # uses the arithmetic midpoint.
+        if (self.initial_low_bound is not None and self.initial_low_bound > 0
+                and self.high_index <= self.initial_low_bound):
             return (self.low_index + self.high_index) // 2
         return self.offset_mid()
 
@@ -613,16 +729,24 @@ class AniMangaRanker:
                       f"({percentage:.1f}% complete).")
 
     @staticmethod
-    def button_html(item):
-        # Escape the title and URL so characters like < or " in a title show as text.
+    def other_parts(item):
+        """Titles of a grouped series' other entries (empty for a single entry)."""
+        return item[MEMBERS][1:] if len(item) > MEMBERS else []
+
+    @classmethod
+    def button_html(cls, item, with_image):
+        # Escape the titles and URL so characters like < or " in a title show as text.
         title = html.escape(item[TITLE])
-        cover = html.escape(item[COVER])
-        return (
-            f'<div class="title">{title}</div>'
-            f'<div class="image-container">'
-            f'  <img src="{cover}" alt="Cover for {title}">'
-            f'</div>'
-        )
+        parts = "<br>".join(html.escape(t) for t in cls.other_parts(item))
+        result = f'<div class="title">{title}</div>'
+        if parts:
+            result += f'<div class="members">Also includes:<br>{parts}</div>'
+        if with_image:
+            cover = html.escape(item[COVER])
+            result += (f'<div class="image-container">'
+                       f'  <img src="{cover}" alt="Cover for {title}">'
+                       f'</div>')
+        return result
 
     @log_errors
     def update_comparison_gui(self):
@@ -639,14 +763,13 @@ class AniMangaRanker:
         candidate = self.sorted_list[mid]
         self.set_text("instructionLabel", f"{new_item[TITLE]} vs {candidate[TITLE]}")
         buttons = ((el("compButton1"), new_item), (el("compButton2"), candidate))
-        if self.is_checked("includeImagesCheckbox") and new_item[COVER] and candidate[COVER]:
-            for button, item in buttons:
+        with_image = self.is_checked("includeImagesCheckbox") and new_item[COVER] and candidate[COVER]
+        for button, item in buttons:
+            if with_image:
                 button.classList.remove("no-image")
-                button.innerHTML = self.button_html(item)
-        else:
-            for button, item in buttons:
+            else:
                 button.classList.add("no-image")
-                button.innerText = item[TITLE]
+            button.innerHTML = self.button_html(item, with_image)
         self.update_progress()
         self.update_debug_info()
 
@@ -666,7 +789,8 @@ class AniMangaRanker:
             if expand_search:
                 # The new item beat the top of the initial search window,
                 # so keep searching in the rest of the list above it.
-                self.high_index = self.initial_low_bound
+                # (Not including that top item, which it has already beaten.)
+                self.high_index = self.initial_low_bound - 1
                 self.low_index = 0
                 self.update_comparison_gui()
             else:
@@ -678,15 +802,19 @@ class AniMangaRanker:
             else:
                 self.low_index = mid + 1
             if self.low_index > self.high_index:
-                self.insert_current_item(self.low_index if new_item_wins else self.low_index + 1)
+                # The range is empty, so low_index is where the item belongs.
+                self.insert_current_item(self.low_index)
             else:
                 self.update_comparison_gui()
         self.save_progress()
 
     @log_errors
     def show_final_results(self):
-        final_text = "Final Ranking (Best to Worst):\n\n" + "".join(
-            f"{i}. {item[TITLE]}\n" for i, item in enumerate(self.sorted_list, 1))
+        lines = ["Final Ranking (Best to Worst):\n"]
+        for i, item in enumerate(self.sorted_list, 1):
+            lines.append(f"{i}. {item[TITLE]}")
+            lines.extend(f"      + {title}" for title in self.other_parts(item))
+        final_text = "\n".join(lines) + "\n"
         el("finalModalContent").innerText = final_text
         set_display("finalModal", "block")
         self.set_text("progressLabel", "Ranking complete!")
@@ -801,7 +929,8 @@ class AniMangaRanker:
         ol = document.createElement("ol")
         for idx, item in enumerate(self.sorted_list):
             li = document.createElement("li")
-            li.innerText = item[TITLE]
+            parts = self.other_parts(item)
+            li.innerText = f"{item[TITLE]} (also includes: {', '.join(parts)})" if parts else item[TITLE]
             li.className = "drag-item"
             li.setAttribute("draggable", "true")
             li.addEventListener("dragstart", create_proxy(lambda e, i=idx: self.on_drag_start(e, i)))
