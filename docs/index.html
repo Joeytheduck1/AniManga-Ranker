@@ -8,12 +8,27 @@
     <link rel="stylesheet" href="https://pyscript.net/snapshots/2024.9.2/core.css" />
     <script type="module" src="https://pyscript.net/snapshots/2024.9.2/core.js"></script>
     <style>
+      /* Colours modelled on AniList's dark theme */
+      :root {
+        --bg: #0b1622;
+        --panel: #151f2e;
+        --panel-raised: #1f2b3d;
+        --panel-press: #24364d;
+        --line: #26334a;
+        --text: #9fadbd;
+        --text-strong: #edf1f5;
+        --text-dim: #728aa1;
+        --accent: #3db4f2;
+        --accent-hover: #2a9fdc;
+        --font: "Overpass", -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      }
       html, body {
         height: 100%;
         margin: 0;
         padding: 0;
-        background-color: #2e2e2e;
-        color: #f8f8f2;
+        background-color: var(--bg);
+        color: var(--text-strong);
+        font-family: var(--font);
       }
       /* Full-width, full-height page layout */
       .container {
@@ -24,20 +39,20 @@
         margin: 0;
         padding: 20px 0;   /* no horizontal padding so bottom buttons reach the edges */
         box-sizing: border-box;
-        font-family: Arial, sans-serif;
+        font-family: var(--font);
       }
       header {
         flex: 0 0 auto;
         text-align: center;
         padding: 10px 20px;
-        background-color: #2e2e2e;
+        background-color: var(--bg);
         margin-bottom: 10px;
-        border-bottom: 1px solid #444;
+        border-bottom: 1px solid var(--line);
       }
       header h1 {
         margin: 0;
         font-size: 1.8em;
-        color: #f8f8f2;
+        color: var(--text-strong);
       }
       .control-panel {
         flex: 0 0 auto;
@@ -47,8 +62,8 @@
       .settings-card {
         max-width: 1000px;
         margin: 0 auto 10px;
-        background: #363636;
-        border: 1px solid #444;
+        background: var(--panel);
+        border: 1px solid var(--line);
         border-radius: 8px;
         padding: 6px 12px;
       }
@@ -68,7 +83,7 @@
       }
       .auto-save-text {
         margin-left: 10px;
-        color: #aaa;
+        color: var(--text-dim);
         font-style: italic;
       }
       .format-filters {
@@ -123,7 +138,7 @@
       #progressBar {
         width: min(400px, 90%);
         height: 14px;
-        accent-color: #8be9fd;
+        accent-color: var(--accent);
       }
       .progress-row {
         gap: 4px 14px;
@@ -131,7 +146,7 @@
       .key-hint {
         text-align: center;
         font-size: 13px;
-        color: #aaa;
+        color: var(--text-dim);
         margin-top: 4px;
       }
       #seasonYearGroup {
@@ -166,11 +181,11 @@
         transition: border-color 0.15s, background-color 0.15s, transform 0.05s;
       }
       .comparison-button:hover {
-        border-color: #8be9fd;
+        border-color: var(--accent);
       }
       .comparison-button:active {
         transform: scale(0.99);
-        background-color: #4a6670;
+        background-color: var(--panel-press);
       }
       /* Key hint in the bottom corner of each card */
       .comparison-button::after {
@@ -181,15 +196,15 @@
         right: 0;
         text-align: center;
         font-size: 13px;
-        color: #bbb;
+        color: var(--text-dim);
       }
       .vs-badge {
         position: absolute;
         left: 50%;
         top: 50%;
         transform: translate(-50%, -50%);
-        background: #2e2e2e;
-        border: 2px solid #8be9fd;
+        background: var(--bg);
+        border: 2px solid var(--accent);
         border-radius: 50%;
         width: 44px;
         height: 44px;
@@ -223,7 +238,7 @@
       }
       .comparison-button .group-count {
         font-size: 13px;
-        color: #bbb;
+        color: var(--text-dim);
         margin: -6px 0 8px;
       }
       /* Grouped series: every part's poster, shrinking to fit the card */
@@ -281,15 +296,17 @@
         border-radius: 6px;
       }
       button {
-        background-color: #555;
-        color: white;
+        background-color: var(--accent);
+        color: #fff;
+        font-family: var(--font);
+        font-weight: 600;
         border: none;
         border-radius: 4px;
         padding: 8px 16px;
         cursor: pointer;
       }
       button:hover {
-        background-color: #666;
+        background-color: var(--accent-hover);
       }
       .modal {
         display: none;
@@ -300,16 +317,16 @@
         width: 100%;
         height: 100%;
         overflow: auto;
-        background-color: rgba(0, 0, 0, 0.4);
+        background-color: rgba(11, 22, 34, 0.75);
       }
       .modal-content {
-        background-color: #333;
+        background-color: var(--panel);
         margin: 10% auto;
         padding: 20px;
-        border: 1px solid #888;
+        border: 1px solid var(--line);
         width: 80%;
         max-width: 600px;
-        color: #f8f8f2;
+        color: var(--text-strong);
       }
       .modal-content button {
         margin: 5px;
@@ -323,7 +340,7 @@
         font-style: italic;
       }
       #restoreModal .modal-content {
-        color: #fff;
+        color: var(--text-strong);
         border-radius: 5px;
       }
       #restoreModal h2 {
@@ -333,17 +350,17 @@
       .drag-item {
         padding: 8px;
         margin: 4px 0;
-        border: 1px solid #666;
+        border: 1px solid var(--line);
         border-radius: 4px;
-        background-color: #444;
+        background-color: var(--panel-raised);
         cursor: move;
         transition: background-color 0.3s;
       }
       .drag-item:hover {
-        background-color: #555;
+        background-color: var(--panel-press);
       }
       .drag-item.selected {
-        outline: 2px solid #8be9fd;
+        outline: 2px solid var(--accent);
       }
       .edit-tools {
         display: flex;
@@ -362,8 +379,8 @@
         position: fixed;
         top: 40px;
         right: 5px;
-        background: rgba(0, 0, 0, 0.7);
-        color: #fff;
+        background: rgba(11, 22, 34, 0.9);
+        color: var(--text-strong);
         padding: 5px;
         font-size: 12px;
         z-index: 9999;
@@ -373,13 +390,13 @@
         position: fixed;
         top: 5px;
         right: 5px;
-        background: #555;
+        background: var(--panel-raised);
         color: white;
         padding: 3px 6px;
         z-index: 10000;
         cursor: pointer;
         border-radius: 4px;
-        font-family: Arial, sans-serif;
+        font-family: var(--font);
         font-size: 11px;
         opacity: 0.6;
       }
@@ -408,6 +425,48 @@
         .comparison-button .poster-grid figcaption {
           font-size: 11px;
         }
+      }
+          /* Comparison cards are panels rather than blue buttons */
+      .comparison-button {
+        background-color: var(--panel);
+        color: var(--text-strong);
+        font-weight: normal;
+      }
+      .comparison-button:hover {
+        background-color: var(--panel-raised);
+      }
+      .comparison-button:active {
+        background-color: var(--panel-press);
+      }
+      input[type="text"],
+      input[type="number"],
+      select {
+        background: var(--panel-raised);
+        color: var(--text-strong);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 5px 8px;
+        font-family: var(--font);
+      }
+      input[type="checkbox"] {
+        accent-color: var(--accent);
+      }
+      fieldset {
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        color: var(--text);
+      }
+      legend,
+      .settings-card summary {
+        color: var(--text-strong);
+      }
+      .control-panel,
+      .settings-card label {
+        color: var(--text);
+      }
+      #debugToggle {
+        color: var(--text);
+        font-weight: normal;
       }
     </style>
   </head>
