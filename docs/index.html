@@ -376,7 +376,7 @@
 
     <!-- Python code (PyScript) -->
     <script type="py">
-import asyncio, inspect, json, math, random
+import asyncio, html, inspect, json, math, random
 from functools import wraps
 from itertools import groupby
 from js import document, console, localStorage
@@ -614,10 +614,13 @@ class AniMangaRanker:
 
     @staticmethod
     def button_html(item):
+        # Escape the title and URL so characters like < or " in a title show as text.
+        title = html.escape(item[TITLE])
+        cover = html.escape(item[COVER])
         return (
-            f'<div class="title">{item[TITLE]}</div>'
+            f'<div class="title">{title}</div>'
             f'<div class="image-container">'
-            f'  <img src="{item[COVER]}" alt="Cover for {item[TITLE]}">'
+            f'  <img src="{cover}" alt="Cover for {title}">'
             f'</div>'
         )
 
@@ -638,6 +641,7 @@ class AniMangaRanker:
         buttons = ((el("compButton1"), new_item), (el("compButton2"), candidate))
         if self.is_checked("includeImagesCheckbox") and new_item[COVER] and candidate[COVER]:
             for button, item in buttons:
+                button.classList.remove("no-image")
                 button.innerHTML = self.button_html(item)
         else:
             for button, item in buttons:
@@ -648,6 +652,8 @@ class AniMangaRanker:
 
     @log_errors
     def handle_comparison(self, new_item_wins):
+        if self.current_index >= len(self.unsorted_list):
+            return  # Nothing left to rank (or no list fetched yet).
         if self.unsorted_comparisons_remaining > 0:
             self.unsorted_comparisons_remaining -= 1
             self.show_comparisons_left()
@@ -719,12 +725,13 @@ class AniMangaRanker:
             dropdown.appendChild(opt)
 
     @log_errors
-    def update_dropdowns(self):
+    def update_dropdowns(self, current_season=None, current_year=None):
+        """Rebuild the Season/Year options, keeping the given selection
+        (by default, whatever is currently selected)."""
         season_dropdown = el("seasonDropdown")
         year_dropdown = el("yearDropdown")
-        # Preserve current selection (default to "All")
-        current_year = year_dropdown.value or "All"
-        current_season = season_dropdown.value or "All"
+        current_season = current_season or season_dropdown.value or "All"
+        current_year = current_year or year_dropdown.value or "All"
 
         # Season counts respect the selected year...
         seasons = {"Winter": 0, "Spring": 0, "Summer": 0, "Fall": 0}
@@ -736,6 +743,9 @@ class AniMangaRanker:
                 seasons[season] += 1
         self.fill_dropdown(season_dropdown, seasons)
         season_dropdown.value = current_season
+        if season_dropdown.value != current_season:
+            season_dropdown.value = "All"  # The selected season no longer has any entries.
+        current_season = season_dropdown.value  # Filter the years by the season actually shown.
 
         # ...and year counts respect the selected season.
         year_counts = {}
@@ -747,6 +757,8 @@ class AniMangaRanker:
                 year_counts[year] = year_counts.get(year, 0) + 1
         self.fill_dropdown(year_dropdown, dict(sorted(year_counts.items())))
         year_dropdown.value = current_year
+        if year_dropdown.value != current_year:
+            year_dropdown.value = "All"  # The selected year no longer has any entries.
 
     @log_errors
     def filter_changed(self, e=None):
@@ -870,11 +882,10 @@ class AniMangaRanker:
         for cb, default in CHECKBOX_DEFAULTS.items():
             el(cb).checked = state.get(cb, default)
 
-        # Restore the filter values, then rebuild the dropdown options.
-        saved_season = state.get("seasonDropdown", "All")
-        el("seasonDropdown").value = saved_season if saved_season == "All" else saved_season.capitalize()
-        el("yearDropdown").value = state.get("yearDropdown", "All")
-        self.update_dropdowns()
+        # Rebuild the dropdown options with the saved filter selected.
+        saved_season = state.get("seasonDropdown") or "All"
+        saved_year = state.get("yearDropdown") or "All"
+        self.update_dropdowns(saved_season if saved_season == "All" else saved_season.capitalize(), saved_year)
 
         self.reset_binary_range()  # Recalculate the search range for the current sorted list.
         self.show_comparisons_left()
