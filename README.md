@@ -1,28 +1,67 @@
-# AniManga-Ranker
-### __Note: I did not code this, Copilot did 99.99% of the work, and I just told it what I wanted it to do. I do not claim to be a coder or programmer by any means, and all I did was test it to see if it worked.__
+# AniManga Ranker
 
-AniManga Ranker, coded in Python (Now in HTML and website stuff idk), helps users sort and order their completed anime/manga list from best to worst by using a modified binary search algorithm. 
+Rank your AniList anime or manga from best to worst by picking between two shows at a time.
 
-### [Changelog](https://github.com/Joeytheduck1/AniManga-Ranker/wiki/Changelog) | [Planned Features](https://github.com/Joeytheduck1/AniManga-Ranker/wiki/Planned-Features)
-## DISCLAIMER
-Depending on how many anime/manga you have completed, it could easily take more than an hour or two. For reference, with 247 anime completed and assuming every choice takes 5 seconds, it will take roughly two hours to complete the program. __This is not for the faint of heart.__
+**[Open AniManga Ranker](https://joeytheduck1.github.io/AniManga-Ranker/)**, no install or login needed.
 
-<div style="display: flex; flex-wrap: wrap; gap: 10px;">
-  <img src="https://i.ibb.co/s9Rs2MMm/image.png" alt="AniManga Ranker Screenshot 1" width="800">
-</div>
+[Changelog](https://github.com/Joeytheduck1/AniManga-Ranker/wiki/Changelog) | [Planned Features](https://github.com/Joeytheduck1/AniManga-Ranker/wiki/Planned-Features)
 
-## How to use
-It's hosted on this website just click this link https://joeytheduck1.github.io/AniManga-Ranker/
+<!-- SCREENSHOT: main comparison screen (two cards side by side). Replace this comment with your image. -->
 
-## How it works
-__Note: Profile must be public for the program to work.__
-1. Input your AniList username (No login required)
-2. Select what lists you want the program to pull from and whether or not you want to include images
-3. Click either "Fetch Anime List" or "Fetch Manga List"
-4. It gives you two choices of anime/manga
-5. You pick which one is better (Don't worry if you're not sure, you can edit the list at any time by using the "Edit Sorted List" button.
-6. Repeat steps 4-5 until all necessary comparisons are made to create the final list
-7. The final result is printed in a pop-up window where every entry sorted is placed on separate lines
+> **Who made this:** I'm not a programmer. GitHub Copilot wrote almost all of the original code from my instructions, and Claude (Claude Code) later cleaned it up, fixed bugs and added the newer features. My part was deciding what it should do and testing it.
 
-### A more detailed explanation of the sorting algorithm:
-The AniList Api is used to get information about the user's completed anime/manga list. The list is stored in order of score, and media with the same score are shuffled with other media with the same score. The program starts from the highest-rated media and picks two pieces of media for the user to compare. After the user picks one of the two, they are put into a sorted list. The next entry is then compared to the midpoint of the sorted list. The user now compares the two anime presented, and if the new entry beats the midpoint, then it uses the midpoint as the new lower index and finds the new midpoint between the highest show on the sorted list and the new lower index. The same vice versa, where the mid point becomes the high index, and the new midpoint is calculated. This is repeated until the entry can be placed precisely where it belongs. The process repeats until there are no more unsorted anime. The algorithm has been updated and works basically the same but it assumes you are inserting stuff near the bottom because the unsorted list is actually pre sorted by score so it should reduce the number of comparisons.
+> **Not affiliated with AniList.** AniManga Ranker is a fan-made tool. It only reads your public list through the AniList API.
+
+## Before you start
+
+Ranking a whole list takes a while. A list of about 250 shows needs roughly 1,000 to 1,500 picks, which is one and a half to two hours at five seconds a pick. Your progress saves in your browser automatically, so you can close the tab and come back later.
+
+Your AniList profile must be **public**.
+
+## How to use it
+
+1. Enter your AniList username.
+2. In **Settings**, choose:
+   - which lists to rank: Completed, Watching/Reading, Paused, Dropped
+   - which formats to include (TV, Movie, OVA, Manga, Novel and so on)
+   - **Include Images** to show covers
+   - **Group Prequels/Sequels** to rank a whole series (its seasons, sequels, side stories and movies) as one entry, scored with the average of your scores
+3. Click **Fetch Anime List** or **Fetch Manga List**.
+4. Pick the one you rank higher. Click it, or use the keyboard:
+   - **←** or **1** picks the left one
+   - **→** or **2** picks the right one
+   - **Ctrl+Z** undoes your last pick
+5. Keep going until every show is placed. The progress bar shows how far you are and about how many picks are left.
+6. Your final ranking opens in a window where you can copy it or download it as a .txt or .csv file.
+
+<!-- SCREENSHOT: Settings card with the list and format checkboxes. Replace this comment with your image. -->
+
+<!-- SCREENSHOT: a grouped series card showing all its posters. Replace this comment with your image. -->
+
+## Other tools
+
+- **Undo:** takes back your last pick, up to 200 picks back, even after reloading.
+- **Edit Sorted List:** fix your ranking by hand. Drag shows around, or search for a title, click it and move it to a position number.
+- **Finish List Early:** shows your ranking so far, ready to copy or download.
+- **Season and Year:** rank only the shows from one season or year.
+
+<!-- SCREENSHOT: Edit Sorted List window. Replace this comment with your image. -->
+
+<!-- SCREENSHOT: Final Ranking window with the copy and download buttons. Replace this comment with your image. -->
+
+## How the ranking works
+
+The ranking is built by inserting one show at a time into a sorted list, like sorting a hand of cards.
+
+1. Your list is fetched from AniList and ordered by your score. Shows with the same score are shuffled.
+2. The first two shows are compared, and that starts the sorted list.
+3. Each new show is placed by asking you to compare it with shows already in the list, narrowing down its spot until there is only one place it can go.
+
+The order of the questions is guided by your AniList scores. The app works out where the new show most likely belongs, based on its score and on how closely your picks have followed your scores so far. Each question then splits the likely spots in half. If your scores are a good guide, a show is placed in a few picks. If you rank something very differently from its score, it costs only one or two extra picks.
+
+Every pick still decides the order, so the final ranking matches your answers exactly. The scores only change which questions are asked, not where a show ends up.
+
+## Credits
+
+- List data and cover images from the [AniList API](https://anilist.co).
+- Runs in the browser with [PyScript](https://pyscript.net).
