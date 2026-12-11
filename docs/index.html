@@ -260,6 +260,8 @@
             <label><input type="checkbox" id="pausedCheckbox"> Paused</label>
             <label><input type="checkbox" id="droppedCheckbox"> Dropped</label>
             <label><input type="checkbox" id="includeImagesCheckbox"> Include Images</label>
+            <label title="Rank a series (its seasons, prequels, sequels and movies) as one entry, using the average of their scores">
+              <input type="checkbox" id="groupSequelsCheckbox"> Group Prequels/Sequels</label>
           </div>
           <div class="format-filters">
             <fieldset id="animeFormatFilters">
@@ -387,9 +389,14 @@ from pyodide.ffi import create_proxy
 ANILIST_API_URL = "https://graphql.anilist.co/"
 STORAGE_KEY = "aniRankerState"
 
-# Each item is a [id, title, cover, score, season, seasonYear] list.
-# (This shape is kept as-is so previously saved progress still loads.)
-ID, TITLE, COVER, SCORE, SEASON, YEAR = range(6)
+# Each item is a [id, title, cover, score, season, seasonYear] list. A grouped
+# series has a 7th field: the titles of its entries, first to last.
+# (The first six fields are kept as-is so previously saved progress still loads.)
+ID, TITLE, COVER, SCORE, SEASON, YEAR, MEMBERS = range(7)
+
+# AniList relation types that join entries into one series when grouping
+SERIES_RELATIONS = {"PREQUEL", "SEQUEL"}
+SEASON_ORDER = {"WINTER": 0, "SPRING": 1, "SUMMER": 2, "FALL": 3}
 
 # List-status checkbox -> AniList statuses it includes
 STATUS_CHECKBOXES = {
@@ -424,6 +431,7 @@ CHECKBOX_DEFAULTS = {
     "pausedCheckbox": False,
     "droppedCheckbox": False,
     "includeImagesCheckbox": False,
+    "groupSequelsCheckbox": False,
     **{cb: True for formats in FORMAT_CHECKBOXES.values() for cb in formats},
 }
 
@@ -487,7 +495,8 @@ class AniMangaRanker:
         return (
             "query ($name: String) { "
             "MediaListCollection(userName: $name, type: " + media_type + ", status: " + status + ") { "
-            "lists { entries { score media { id title { english romaji } coverImage { extraLarge } season seasonYear format } } } } }"
+            "lists { entries { score media { id title { english romaji } coverImage { extraLarge } season seasonYear format "
+            "relations { edges { relationType node { id } } } } } } } }"
         )
 
     def get_selected_statuses(self):
@@ -504,7 +513,9 @@ class AniMangaRanker:
             self.set_text("progressLabel", "No list statuses selected!")
             return []
         formats = self.get_selected_formats(media_type)
-        results = []
+        group_sequels = self.is_checked("groupSequelsCheckbox")
+        buckets = []      # One list of items per status, in status order
+        related = {}      # media id -> ids of its prequels/sequels
         seen = set()
         for status in statuses:
             payload = {"query": self.build_query(media_type, status), "variables": {"name": username}}
@@ -533,19 +544,32 @@ class AniMangaRanker:
                     if media_id in seen:
                         continue
                     seen.add(media_id)
+                    # Every list entry can link a series together, even one whose
+                    # format is filtered out (e.g. an OVA between two seasons).
+                    related[media_id] = [
+                        edge["node"]["id"]
+                        for edge in (media.get("relations") or {}).get("edges", [])
+                        if edge.get("relationType") in SERIES_RELATIONS and edge.get("node")
+                    ]
                     # Only include formats the user selected
                     if media.get("format") not in formats:
                         continue
                     titles = media.get("title", {})
-                    status_items.append((
+                    status_items.append([
                         media_id,
                         titles.get("english") or titles.get("romaji") or "Unknown",
                         media.get("coverImage", {}).get("extraLarge", ""),
                         entry.get("score", 0),
                         media.get("season"),
                         media.get("seasonYear"),
-                    ))
+                    ])
+            buckets.append(status_items)
 
+        if group_sequels:
+            buckets = self.group_series(buckets, related)
+
+        results = []
+        for status_items in buckets:
             # Highest score first; entries with the same score are shuffled among themselves.
             status_items.sort(key=lambda item: item[SCORE], reverse=True)
             for _, group in groupby(status_items, key=lambda item: item[SCORE]):
@@ -553,6 +577,53 @@ class AniMangaRanker:
                 random.shuffle(group)
                 results.extend(group)
         return results
+
+    @staticmethod
+    def group_series(buckets, related):
+        """Merge entries linked by prequel/sequel relations into one item per series.
+
+        A series is placed in the bucket (status) of its first-listed entry. Its
+        title, cover, season and year come from its earliest entry, and its score
+        is the average of its scored entries.
+        """
+        # Union-find over every fetched entry, linked by relations between them.
+        parent = {media_id: media_id for media_id in related}
+
+        def find(media_id):
+            while parent[media_id] != media_id:
+                parent[media_id] = parent[parent[media_id]]
+                media_id = parent[media_id]
+            return media_id
+
+        for media_id, others in related.items():
+            for other in others:
+                if other in parent:
+                    parent[find(other)] = find(media_id)
+
+        series = {}       # root id -> its items
+        home_bucket = {}  # root id -> index of the bucket it goes in
+        for b, status_items in enumerate(buckets):
+            for item in status_items:
+                root = find(item[ID])
+                series.setdefault(root, []).append(item)
+                home_bucket.setdefault(root, b)
+
+        def release_order(item):
+            return (item[YEAR] or 9999, SEASON_ORDER.get(item[SEASON] or "", 4), item[ID])
+
+        grouped = [[] for _ in buckets]
+        for root, items in series.items():
+            if len(items) == 1:
+                merged = items[0]
+            else:
+                items.sort(key=release_order)
+                first = items[0]
+                scores = [item[SCORE] for item in items if item[SCORE]]
+                average = round(sum(scores) / len(scores), 1) if scores else 0
+                merged = [first[ID], f"{first[TITLE]} (+{len(items) - 1})", first[COVER],
+                          average, first[SEASON], first[YEAR], [item[TITLE] for item in items]]
+            grouped[home_bucket[root]].append(merged)
+        return grouped
 
     # ---------- Tournament / comparison logic ----------
     def estimated_unsorted_comparisons_remaining(self):
@@ -685,8 +756,12 @@ class AniMangaRanker:
 
     @log_errors
     def show_final_results(self):
-        final_text = "Final Ranking (Best to Worst):\n\n" + "".join(
-            f"{i}. {item[TITLE]}\n" for i, item in enumerate(self.sorted_list, 1))
+        lines = ["Final Ranking (Best to Worst):\n"]
+        for i, item in enumerate(self.sorted_list, 1):
+            lines.append(f"{i}. {item[TITLE]}")
+            if len(item) > MEMBERS:
+                lines.extend(f"      - {title}" for title in item[MEMBERS])
+        final_text = "\n".join(lines) + "\n"
         el("finalModalContent").innerText = final_text
         set_display("finalModal", "block")
         self.set_text("progressLabel", "Ranking complete!")
