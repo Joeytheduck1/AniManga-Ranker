@@ -401,8 +401,10 @@ STORAGE_KEY = "aniRankerState"
 # (The first six fields are kept as-is so previously saved progress still loads.)
 ID, TITLE, COVER, SCORE, SEASON, YEAR, MEMBERS = range(7)
 
-# AniList relation types that join entries into one series when grouping
-SERIES_RELATIONS = {"PREQUEL", "SEQUEL"}
+# AniList relation types that join entries into one series when grouping.
+# Side stories are included because AniList files many movies and OVAs that
+# way (e.g. the K-On! movie is a side story of K-On!!); PARENT is the reverse link.
+SERIES_RELATIONS = {"PREQUEL", "SEQUEL", "SIDE_STORY", "PARENT"}
 SEASON_ORDER = {"WINTER": 0, "SPRING": 1, "SUMMER": 2, "FALL": 3}
 
 # List-status checkbox -> AniList statuses it includes
