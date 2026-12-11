@@ -1,5 +1,6 @@
 # AniManga-Ranker
 ### __Note: I did not code this, Copilot did 99.99% of the work, and I just told it what I wanted it to do. I do not claim to be a coder or programmer by any means, and all I did was test it to see if it worked.__
+### __Claude (Claude Code) later reviewed the code, cleaned it up, and fixed bugs, like clicks being accepted before the list finished loading or after ranking was done, the saved Season/Year filter not restoring, the Include Images toggle, and titles with special characters not displaying safely.__
 
 AniManga Ranker, coded in Python (Now in HTML and website stuff idk), helps users sort and order their completed anime/manga list from best to worst by using a modified binary search algorithm. 
 
