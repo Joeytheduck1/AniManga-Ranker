@@ -682,9 +682,11 @@ class AniMangaRanker:
         return (self.low_index + self.high_index) // 2
 
     def calculate_mid(self):
-        # Uses the offset until the search is expanded to the top of the list;
-        # after expansion, uses the arithmetic midpoint.
-        if self.initial_low_bound is not None and self.initial_low_bound > 0 and self.low_index == 0:
+        # Uses the offset while searching the bottom window; once the search has
+        # expanded above it (high bound at or above the window's top), always
+        # uses the arithmetic midpoint.
+        if (self.initial_low_bound is not None and self.initial_low_bound > 0
+                and self.high_index <= self.initial_low_bound):
             return (self.low_index + self.high_index) // 2
         return self.offset_mid()
 
@@ -787,7 +789,8 @@ class AniMangaRanker:
             if expand_search:
                 # The new item beat the top of the initial search window,
                 # so keep searching in the rest of the list above it.
-                self.high_index = self.initial_low_bound
+                # (Not including that top item, which it has already beaten.)
+                self.high_index = self.initial_low_bound - 1
                 self.low_index = 0
                 self.update_comparison_gui()
             else:
@@ -799,7 +802,8 @@ class AniMangaRanker:
             else:
                 self.low_index = mid + 1
             if self.low_index > self.high_index:
-                self.insert_current_item(self.low_index if new_item_wins else self.low_index + 1)
+                # The range is empty, so low_index is where the item belongs.
+                self.insert_current_item(self.low_index)
             else:
                 self.update_comparison_gui()
         self.save_progress()
