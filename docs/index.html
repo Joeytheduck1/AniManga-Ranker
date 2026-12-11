@@ -475,6 +475,45 @@
         font-size: 11px;
         color: var(--text-dim);
       }
+      /* Shared "AniList tools" row, kept identical in AniManga Ranker and Mutual Checker for AniList */
+      .tool-links {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        gap: 6px;
+        margin-top: 8px;
+        font-size: 11px;
+        color: var(--text-dim);
+      }
+      .tool-links a {
+        padding: 2px 10px;
+        border: 1px solid var(--line, #26334a);
+        border-radius: 999px;
+        color: var(--text);
+        text-decoration: none;
+      }
+      .tool-links a:hover {
+        color: var(--accent);
+        border-color: var(--accent);
+      }
+      .tool-links a[aria-current="page"] {
+        color: var(--text-strong, #edf1f5);
+        background: var(--panel, #151f2e);
+      }
+      .disclaimer {
+        line-height: 1.7;
+      }
+      .disclaimer a {
+        color: var(--text);
+        text-decoration: none;
+      }
+      .disclaimer a:hover {
+        text-decoration: underline;
+      }
+      .tool-links a:hover {
+        text-decoration: none;
+      }
     </style>
   </head>
   <body>
@@ -573,7 +612,16 @@
           </div>
         </button>
       </div>
-      <footer class="disclaimer">AniManga Ranker is a fan-made tool and is not affiliated with, endorsed by, or connected to AniList. List data comes from the public AniList API.</footer>
+      <footer class="disclaimer">
+        AniManga Ranker is a fan-made tool and is not affiliated with, endorsed by, or connected to AniList. List data comes from the public AniList API.<br />
+        <a href="https://github.com/Joeytheduck1/AniManga-Ranker">Source on GitHub</a> ·
+        <a href="https://github.com/Joeytheduck1/AniManga-Ranker/wiki/Changelog">Changelog</a>
+        <nav class="tool-links" aria-label="More AniList tools">
+          <span>AniList tools:</span>
+          <a href="https://joeytheduck1.github.io/AniManga-Ranker/" aria-current="page">AniManga Ranker</a>
+          <a href="https://joeytheduck1.github.io/AniList-Mutual-Checker/">Mutual Checker for AniList</a>
+        </nav>
+      </footer>
     </div>
     </div>
 
