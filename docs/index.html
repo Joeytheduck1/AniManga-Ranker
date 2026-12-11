@@ -405,6 +405,8 @@ ID, TITLE, COVER, SCORE, SEASON, YEAR, MEMBERS = range(7)
 # Side stories are included because AniList files many movies and OVAs that
 # way (e.g. the K-On! movie is a side story of K-On!!); PARENT is the reverse link.
 SERIES_RELATIONS = {"PREQUEL", "SEQUEL", "SIDE_STORY", "PARENT"}
+# Smoothing for the comparisons-left estimate (see estimated_unsorted_comparisons_remaining)
+SURPRISE_PRIOR = 5
 SEASON_ORDER = {"WINTER": 0, "SPRING": 1, "SUMMER": 2, "FALL": 3}
 
 # List-status checkbox -> AniList statuses it includes
@@ -486,6 +488,7 @@ class AniMangaRanker:
         self.initial_estimated_midpoint = None
         self.initial_low_bound = None
         self.unsorted_comparisons_remaining = 0
+        self.window_expansions = 0  # Items that beat the whole bottom window so far
         self.drag_over_proxy = create_proxy(self.on_drag_over)
 
     # ---------- DOM helpers ----------
@@ -670,9 +673,41 @@ class AniMangaRanker:
 
     # ---------- Tournament / comparison logic ----------
     def estimated_unsorted_comparisons_remaining(self):
-        sorted_count = len(self.sorted_list)
-        remaining_count = len(self.unsorted_list) - self.current_index
-        return sum(math.ceil(math.log2(sorted_count + k + 1)) for k in range(remaining_count))
+        """Estimate the comparisons left to place every remaining item.
+
+        Each item costs a binary search of the bottom window, plus, when it beats
+        the whole window, a binary search of the rest of the list above it.
+        Items arrive grouped by score, so an item is likely to beat the window
+        when more than a window's worth of items with its score are already
+        placed. Break-outs that guess misses (a show beating ones you scored
+        higher) are learned from the items placed so far.
+        """
+        window = 2 * self.offset + 1
+        same_score = {}
+
+        def chance_to_expand(item, size):
+            ahead = same_score.get(item[SCORE], 0)
+            same_score[item[SCORE]] = ahead + 1
+            if size <= window:
+                return 0.0
+            return max(0.0, (ahead - window) / (ahead + 1))
+
+        if self.unsorted_list:
+            same_score[self.unsorted_list[0][SCORE]] = 1  # Placed without comparing
+        predicted = sum(chance_to_expand(self.unsorted_list[i], i)
+                        for i in range(1, self.current_index))
+        eligible = max(0, self.current_index - 1 - window)
+        surprise_rate = max(0.0, self.window_expansions - predicted) / (eligible + SURPRISE_PRIOR)
+
+        total = 0.0
+        for i in range(self.current_index, len(self.unsorted_list)):
+            size = len(self.sorted_list) + (i - self.current_index)
+            total += math.ceil(math.log2(min(size, window) + 1))
+            if size > window:
+                p = chance_to_expand(self.unsorted_list[i], size)
+                p += (1 - p) * surprise_rate
+                total += p * math.ceil(math.log2(size - window + 1))
+        return round(total)
 
     def offset_mid(self):
         """Compare against the item `offset` places above the low bound, if it is in range."""
@@ -704,6 +739,7 @@ class AniMangaRanker:
         self.unsorted_list = items
         self.sorted_list = [items[0]]
         self.current_index = 1
+        self.window_expansions = 0
         self.reset_binary_range()
         self.update_progress()
         self.show_comparisons_left()
@@ -787,6 +823,7 @@ class AniMangaRanker:
                              and self.initial_low_bound != 0
                              and self.low_index == self.initial_low_bound)
             if expand_search:
+                self.window_expansions += 1
                 # The new item beat the top of the initial search window,
                 # so keep searching in the rest of the list above it.
                 # (Not including that top item, which it has already beaten.)
@@ -981,6 +1018,7 @@ class AniMangaRanker:
             "initial_estimated_midpoint": self.initial_estimated_midpoint,
             "initial_low_bound": self.initial_low_bound,
             "unsorted_comparisons_remaining": self.unsorted_comparisons_remaining,
+            "window_expansions": self.window_expansions,
             "seasonDropdown": el("seasonDropdown").value,
             "yearDropdown": el("yearDropdown").value,
             "username": el("usernameInput").value,
@@ -1006,6 +1044,7 @@ class AniMangaRanker:
         self.initial_estimated_midpoint = state.get("initial_estimated_midpoint", None)
         self.initial_low_bound = state.get("initial_low_bound", None)
         self.unsorted_comparisons_remaining = state.get("unsorted_comparisons_remaining", 0)
+        self.window_expansions = state.get("window_expansions", 0)
 
         el("usernameInput").value = state.get("username", "")
         for cb, default in CHECKBOX_DEFAULTS.items():
