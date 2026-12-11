@@ -592,7 +592,6 @@ class AniMangaRanker:
             buckets.append(status_items)
 
         if group_sequels:
-            await self.fetch_missing_links(related)
             buckets = self.group_series(buckets, related)
 
         results = []
@@ -605,42 +604,12 @@ class AniMangaRanker:
                 results.extend(group)
         return results
 
-    async def fetch_missing_links(self, related, batch_size=50):
-        """Add the prequel/sequel links of entries that are not on the list.
-
-        This lets a series join up across one missing entry, e.g. season 1 and
-        a movie that AniList only links to season 2.
-        """
-        missing = sorted({other for others in list(related.values()) for other in others
-                          if other not in related})
-        query = ("query ($ids: [Int]) { Page(perPage: " + str(batch_size) + ") { "
-                 "media(id_in: $ids) { id relations { edges { relationType node { id } } } } } }")
-        for start in range(0, len(missing), batch_size):
-            ids = missing[start:start + batch_size]
-            try:
-                response = await pyfetch(
-                    url=ANILIST_API_URL,
-                    method="POST",
-                    headers={"Content-Type": "application/json"},
-                    body=json.dumps({"query": query, "variables": {"ids": ids}}),
-                )
-                if not response.ok:
-                    console.log(f"Error fetching related entries: {response.status}")
-                    return
-                data = await response.json()
-            except Exception as e:
-                console.log(f"Error fetching related entries: {e}")
-                return
-            for media in ((data.get("data") or {}).get("Page") or {}).get("media") or []:
-                related[media["id"]] = [
-                    edge["node"]["id"]
-                    for edge in (media.get("relations") or {}).get("edges", [])
-                    if edge.get("relationType") in SERIES_RELATIONS and edge.get("node")
-                ]
-
     @staticmethod
     def group_series(buckets, related):
         """Merge entries linked by prequel/sequel relations into one item per series.
+
+        Only entries fetched from the user's selected lists are linked; shows
+        that aren't on those lists are never used to join a series.
 
         A series is placed in the bucket (status) of its first-listed entry. Its
         title, cover, season and year come from its earliest entry, and its score
