@@ -44,9 +44,27 @@
         margin-bottom: 10px;
         padding: 0 20px;
       }
+      .settings-card {
+        max-width: 1000px;
+        margin: 0 auto 10px;
+        background: #363636;
+        border: 1px solid #444;
+        border-radius: 8px;
+        padding: 6px 12px;
+      }
+      .settings-card summary {
+        cursor: pointer;
+        font-weight: bold;
+        padding: 4px 0;
+      }
+      .settings-card label {
+        white-space: nowrap;
+        display: inline-block;
+        margin: 2px 4px;
+      }
       .username-status {
         text-align: center;
-        margin-bottom: 10px;
+        margin-bottom: 4px;
       }
       .auto-save-text {
         margin-left: 10px;
@@ -100,7 +118,24 @@
       }
       #progressLabel,
       #unsortedComparisonsLabel {
-        font-size: 16px;
+        font-size: 15px;
+      }
+      #progressBar {
+        width: min(400px, 90%);
+        height: 14px;
+        accent-color: #8be9fd;
+      }
+      .progress-row {
+        gap: 4px 14px;
+      }
+      .key-hint {
+        text-align: center;
+        font-size: 13px;
+        color: #aaa;
+        margin-top: 4px;
+      }
+      #seasonYearGroup {
+        display: none;
       }
       #instructionLabel {
         text-align: center;
@@ -112,18 +147,63 @@
         flex: 1;
         display: flex;
         gap: 10px;
-        margin-top: 20px;
+        margin-top: 10px;
         align-items: stretch;
+        position: relative;
       }
       .comparison-button {
         flex: 1;
-        padding: 20px;
+        padding: 20px 20px 36px;
         font-size: 18px;
         display: flex;
         flex-direction: column;
         justify-content: flex-start;
         align-items: center;
         overflow: hidden;
+        position: relative;
+        border: 2px solid transparent;
+        border-radius: 8px;
+        transition: border-color 0.15s, background-color 0.15s, transform 0.05s;
+      }
+      .comparison-button:hover {
+        border-color: #8be9fd;
+      }
+      .comparison-button:active {
+        transform: scale(0.99);
+        background-color: #4a6670;
+      }
+      /* Key hint in the bottom corner of each card */
+      .comparison-button::after {
+        content: attr(data-key);
+        position: absolute;
+        bottom: 8px;
+        left: 0;
+        right: 0;
+        text-align: center;
+        font-size: 13px;
+        color: #bbb;
+      }
+      .vs-badge {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        background: #2e2e2e;
+        border: 2px solid #8be9fd;
+        border-radius: 50%;
+        width: 44px;
+        height: 44px;
+        line-height: 40px;
+        text-align: center;
+        font-weight: bold;
+        pointer-events: none;
+        z-index: 1;
+      }
+      .comparison-button .how-to {
+        text-align: left;
+        font-size: 16px;
+        line-height: 1.5;
+        max-width: 420px;
       }
       .comparison-button.no-image {
         justify-content: center;
@@ -151,10 +231,11 @@
         overflow: hidden;
       }
       .comparison-button .image-container img {
-        width: auto;
-        height: 100%;
+        max-width: 100%;
+        max-height: 100%;
         object-fit: contain;
         display: block;
+        border-radius: 6px;
       }
       button {
         background-color: #555;
@@ -251,10 +332,33 @@
         right: 5px;
         background: #555;
         color: white;
-        padding: 5px;
+        padding: 3px 6px;
         z-index: 10000;
         cursor: pointer;
         border-radius: 4px;
+        font-family: Arial, sans-serif;
+        font-size: 11px;
+        opacity: 0.6;
+      }
+      /* Touch screens have no keyboard shortcuts to show */
+      @media (hover: none) {
+        .key-hint,
+        .comparison-button::after {
+          display: none;
+        }
+      }
+      @media (max-width: 600px) {
+        header h1 {
+          font-size: 1.4em;
+        }
+        .btn-group {
+          flex-wrap: wrap;
+          justify-content: center;
+        }
+        .comparison-button {
+          padding: 12px 8px 32px;
+          font-size: 16px;
+        }
       }
     </style>
   </head>
@@ -268,7 +372,9 @@
       </header>
 
       <div class="control-panel">
-        <!-- Username, list statuses and format filters -->
+        <!-- Username, list statuses and format filters (collapses once ranking starts) -->
+        <details id="settingsPanel" class="settings-card" open>
+        <summary>Settings</summary>
         <div class="username-status">
           <div>
             <label for="usernameInput">Enter AniList Username:</label>
@@ -303,6 +409,7 @@
             </fieldset>
           </div>
         </div>
+        </details>
 
         <div class="controls-row">
           <div class="btn-group">
@@ -312,7 +419,7 @@
             <button id="finishEarlyButton">Finish List Early</button>
             <button id="undoButton" title="Undo your last answer (Ctrl+Z)">Undo</button>
           </div>
-          <div class="dropdown-group">
+          <div class="dropdown-group" id="seasonYearGroup">
             <label for="seasonDropdown">Season:</label>
             <select id="seasonDropdown"></select>
             <label for="yearDropdown">Year:</label>
@@ -321,17 +428,37 @@
         </div>
 
         <div class="progress-row">
-          <div id="progressLabel">Inserted 0 of 0. Remaining: 0 items (0% complete).</div>
-          <div id="unsortedComparisonsLabel">Estimated Total Comparisons Left: 0</div>
+          <progress id="progressBar" max="1" value="0"></progress>
+          <div id="progressLabel">Enter your username and fetch a list to start.</div>
+          <div id="unsortedComparisonsLabel"></div>
         </div>
 
-        <div id="instructionLabel">Comparison instructions will appear here</div>
+        <div id="instructionLabel">Which one do you rank higher?</div>
+        <div class="key-hint">Keyboard: ← or 1 picks the left one · → or 2 picks the right one · Ctrl+Z undoes</div>
       </div>
 
       <div class="comparison-panel">
-        <button class="comparison-button" id="compButton1">NEW wins</button>
-        <button class="comparison-button" id="compButton2">Candidate wins</button>
+        <button class="comparison-button no-image" id="compButton1" data-key="← or 1">
+          <div class="how-to">
+            <b>How it works</b><br>
+            1. Enter your AniList username (your profile must be public).<br>
+            2. Pick which lists and formats to include in Settings.<br>
+            3. Click Fetch Anime List or Fetch Manga List.<br>
+            4. Click the one you like more, or use the arrow keys.
+          </div>
+        </button>
+        <div class="vs-badge">vs</div>
+        <button class="comparison-button no-image" id="compButton2" data-key="→ or 2">
+          <div class="how-to">
+            <b>Good to know</b><br>
+            · Progress saves automatically in this browser.<br>
+            · Made a mistake? Undo (or Ctrl+Z) takes back your last answer.<br>
+            · Edit Sorted List lets you search and move entries by hand.<br>
+            · Finish List Early shows your ranking so far, ready to copy or download.
+          </div>
+        </button>
       </div>
+    </div>
     </div>
 
     <!-- Edit Sorted List Modal (drag-and-drop enabled) -->
@@ -434,6 +561,7 @@
         comparisonPanel.style.height = (window.innerHeight - usedHeight) + "px";
       }
       window.addEventListener("load", adjustComparisonPanelHeight);
+      document.getElementById("settingsPanel").addEventListener("toggle", adjustComparisonPanelHeight);
       window.addEventListener("resize", adjustComparisonPanelHeight);
     </script>
 
@@ -573,7 +701,7 @@ class AniMangaRanker:
 
     def show_comparisons_left(self):
         self.set_text("unsortedComparisonsLabel",
-                      f"Estimated Total Comparisons Left: {self.unsorted_comparisons_remaining}")
+                      f"About {self.unsorted_comparisons_remaining} comparisons left")
 
     # ---------- AniList API ----------
     def build_query(self, media_type, status):
@@ -905,12 +1033,20 @@ class AniMangaRanker:
         self.unsorted_comparisons_remaining = self.estimated_unsorted_comparisons_remaining()
         self.update_debug_info()
 
+    @staticmethod
+    def enter_ranking_view():
+        """Collapse the settings and show the Season/Year filters once a list is loaded."""
+        el("settingsPanel").open = False
+        set_display("seasonYearGroup", "flex")
+        window.adjustComparisonPanelHeight()
+
     def start_ranking(self, items):
         self.unsorted_list = items
         self.sorted_list = [items[0]]
         self.current_index = 1
         self.score_noise = None
         self.undo_history = []
+        self.enter_ranking_view()
         self.reset_binary_range()
         self.update_progress()
         self.show_comparisons_left()
@@ -931,9 +1067,10 @@ class AniMangaRanker:
         total = len(self.unsorted_list)
         inserted = len(self.sorted_list)
         percentage = (inserted / total * 100) if total > 0 else 0
-        self.set_text("progressLabel",
-                      f"Inserted {inserted} of {total}. Remaining: {total - inserted} items "
-                      f"({percentage:.1f}% complete).")
+        bar = el("progressBar")
+        bar.max = max(total, 1)
+        bar.value = inserted
+        self.set_text("progressLabel", f"{inserted} of {total} ranked ({percentage:.1f}%)")
 
     @staticmethod
     def other_parts(item):
@@ -968,7 +1105,7 @@ class AniMangaRanker:
         if mid < 0 or mid >= len(self.sorted_list):
             mid = 0
         candidate = self.sorted_list[mid]
-        self.set_text("instructionLabel", f"{new_item[TITLE]} vs {candidate[TITLE]}")
+        self.set_text("instructionLabel", "Which one do you rank higher?")
         buttons = ((el("compButton1"), new_item), (el("compButton2"), candidate))
         with_image = self.is_checked("includeImagesCheckbox") and new_item[COVER] and candidate[COVER]
         for button, item in buttons:
@@ -1311,6 +1448,7 @@ class AniMangaRanker:
         self.show_comparisons_left()
         self.update_progress()
         self.update_comparison_gui()
+        self.enter_ranking_view()
         console.log("Progress loaded.")
 
 
