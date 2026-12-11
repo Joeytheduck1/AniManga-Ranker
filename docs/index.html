@@ -405,8 +405,22 @@ ID, TITLE, COVER, SCORE, SEASON, YEAR, MEMBERS = range(7)
 # Side stories are included because AniList files many movies and OVAs that
 # way (e.g. the K-On! movie is a side story of K-On!!); PARENT is the reverse link.
 SERIES_RELATIONS = {"PREQUEL", "SEQUEL", "SIDE_STORY", "PARENT"}
-# Smoothing for the comparisons-left estimate (see estimated_unsorted_comparisons_remaining)
-SURPRISE_PRIOR = 5
+# ---------- Guided search settings ----------
+# Each new item is placed by a binary search that asks first about the spot it
+# most likely belongs, judged from its AniList score and how closely your
+# scores have matched your answers so far. Every answer still narrows the spot
+# down exactly, so the ranking is as exact as a plain binary search.
+#
+# How far a show's "real" rating can stray from its score, as candidates in
+# 10-point units (scaled to the user's scoring system). The best fit to the
+# answers so far is used.
+NOISE_CANDIDATES = [0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0]
+NOISE_SAMPLE_SIZE = 300   # Ranked items used to fit the noise (keeps it fast)
+UNIFORM_SHARE = 0.1       # Part of every guess spread evenly, so a bad guess costs little
+ESTIMATE_BITS_OFFSET = -0.5  # Comparisons per item vs. the guess's spread in bits (fitted by simulation)
+# Points (z, weight) for averaging over how good the new item really is
+Z_POINTS = [(k / 4, math.exp(-(k / 4) ** 2 / 2)) for k in range(-12, 13)]
+ESTIMATE_Z_POINTS = [(k / 2, math.exp(-(k / 2) ** 2 / 2)) for k in range(-6, 7)]
 SEASON_ORDER = {"WINTER": 0, "SPRING": 1, "SUMMER": 2, "FALL": 3}
 
 # List-status checkbox -> AniList statuses it includes
@@ -482,13 +496,13 @@ class AniMangaRanker:
         self.unsorted_list = []   # Items to be inserted in ranking
         self.sorted_list = []     # Ranked items
         self.current_index = 0
+        # The item being ranked belongs at a position from low_index to
+        # high_index (inclusive) in sorted_list; the search ends when they meet.
         self.low_index = 0
         self.high_index = 0
-        self.offset = 15
-        self.initial_estimated_midpoint = None
-        self.initial_low_bound = None
+        self.position_weights = []  # How likely each position is, for the item being ranked
+        self.score_noise = None     # Fitted from the ranking so far; None = fit again
         self.unsorted_comparisons_remaining = 0
-        self.window_expansions = 0  # Items that beat the whole bottom window so far
         self.drag_over_proxy = create_proxy(self.on_drag_over)
 
     # ---------- DOM helpers ----------
@@ -672,66 +686,163 @@ class AniMangaRanker:
         return grouped
 
     # ---------- Tournament / comparison logic ----------
+    @staticmethod
+    def normal_cdf(x):
+        return 0.5 * (1 + math.erf(x / math.sqrt(2)))
+
+    def score_scale(self):
+        """Size of one point on a 10-point scale, in the user's scoring system."""
+        scores = [item[SCORE] for item in self.unsorted_list if item[SCORE]]
+        if len(set(scores)) < 2:
+            return 1.0
+        return (max(scores) - min(scores)) / 10 or 1.0
+
+    def fit_score_noise(self):
+        """Find how far real preferences stray from scores, from the ranking so far.
+
+        Uses an evenly spread sample of the ranked items with a score, and picks
+        the candidate under which their order is most likely.
+        """
+        scale = self.score_scale()
+        scored = [item[SCORE] for item in self.sorted_list if item[SCORE]]
+        if len(scored) < 20:
+            return 0.5 * scale
+        step = max(1, len(scored) // NOISE_SAMPLE_SIZE)
+        sample = scored[::step]
+        # Count ranked pairs by score difference (higher-ranked minus lower).
+        differences = {}
+        for a in range(len(sample)):
+            for b in range(a + 1, len(sample)):
+                d = sample[a] - sample[b]
+                if d:
+                    differences[d] = differences.get(d, 0) + 1
+        best_noise, best_fit = None, None
+        for candidate in NOISE_CANDIDATES:
+            noise = candidate * scale
+            fit = sum(count * math.log(max(1e-12, self.normal_cdf(d / (noise * math.sqrt(2)))))
+                      for d, count in differences.items())
+            if best_fit is None or fit > best_fit:
+                best_noise, best_fit = noise, fit
+        return best_noise
+
+    def ranked_score_counts(self, items):
+        counts = {}
+        unscored = 0
+        for item in items:
+            if item[SCORE]:
+                counts[item[SCORE]] = counts.get(item[SCORE], 0) + 1
+            else:
+                unscored += 1
+        return counts, unscored
+
+    def better_count_spread(self, score, z, counts, unscored):
+        """Mean and variance of how many ranked items beat a new item with this
+        score, if it is really `z` noise-widths better than its score says."""
+        noise = self.score_noise
+        real = score + noise * z
+        mean = 0.5 * unscored
+        variance = 0.25 * unscored + 0.25
+        for other_score, count in counts.items():
+            p = self.normal_cdf((other_score - real) / noise)
+            mean += count * p
+            variance += count * p * (1 - p)
+        return mean, variance
+
+    def compute_position_weights(self, item):
+        """How likely the item is to belong at each position 0..len(sorted_list)."""
+        size = len(self.sorted_list) + 1
+        counts, unscored = self.ranked_score_counts(self.sorted_list)
+        if not item[SCORE] or not counts:
+            return [1.0 / size] * size
+        weights = [0.0] * size
+        for z, z_weight in Z_POINTS:
+            mean, variance = self.better_count_spread(item[SCORE], z, counts, unscored)
+            spread = math.sqrt(variance)
+            first = max(0, int(mean - 6 * spread))
+            last = min(size - 1, int(mean + 6 * spread) + 1)
+            previous = self.normal_cdf((first - 0.5 - mean) / spread)
+            for position in range(first, last + 1):
+                current = self.normal_cdf((position + 0.5 - mean) / spread)
+                weights[position] += z_weight * (current - previous)
+                previous = current
+        total = sum(weights)
+        return [(1 - UNIFORM_SHARE) * w / total + UNIFORM_SHARE / size for w in weights]
+
     def estimated_unsorted_comparisons_remaining(self):
         """Estimate the comparisons left to place every remaining item.
 
-        Each item costs a binary search of the bottom window, plus, when it beats
-        the whole window, a binary search of the rest of the list above it.
-        Items arrive grouped by score, so an item is likely to beat the window
-        when more than a window's worth of items with its score are already
-        placed. Break-outs that guess misses (a show beating ones you scored
-        higher) are learned from the items placed so far.
+        A search guided by a guess costs about the guess's uncertainty in bits
+        (log2 of how spread out it is); ESTIMATE_BITS_OFFSET corrects for how
+        that approximation runs in practice. Remaining items are taken in
+        runs with the same score and judged at the middle of each run.
         """
-        window = 2 * self.offset + 1
-        same_score = {}
-
-        def chance_to_expand(item, size):
-            ahead = same_score.get(item[SCORE], 0)
-            same_score[item[SCORE]] = ahead + 1
-            if size <= window:
-                return 0.0
-            return max(0.0, (ahead - window) / (ahead + 1))
-
-        if self.unsorted_list:
-            same_score[self.unsorted_list[0][SCORE]] = 1  # Placed without comparing
-        predicted = sum(chance_to_expand(self.unsorted_list[i], i)
-                        for i in range(1, self.current_index))
-        eligible = max(0, self.current_index - 1 - window)
-        surprise_rate = max(0.0, self.window_expansions - predicted) / (eligible + SURPRISE_PRIOR)
-
+        counts, unscored = self.ranked_score_counts(self.sorted_list)
+        ranked = len(self.sorted_list)
+        remaining = self.unsorted_list[self.current_index:]
         total = 0.0
-        for i in range(self.current_index, len(self.unsorted_list)):
-            size = len(self.sorted_list) + (i - self.current_index)
-            total += math.ceil(math.log2(min(size, window) + 1))
-            if size > window:
-                p = chance_to_expand(self.unsorted_list[i], size)
-                p += (1 - p) * surprise_rate
-                total += p * math.ceil(math.log2(size - window + 1))
+        start = 0
+        while start < len(remaining):
+            score = remaining[start][SCORE]
+            end = start
+            while end < len(remaining) and remaining[end][SCORE] == score:
+                end += 1
+            run = end - start
+            half = run // 2
+            size = ranked + half + 1
+            if score and counts:
+                mid_counts = dict(counts)
+                mid_counts[score] = mid_counts.get(score, 0) + half
+                means, spread = [], 0.0
+                weight_total = sum(w for _, w in ESTIMATE_Z_POINTS)
+                for z, w in ESTIMATE_Z_POINTS:
+                    mean, variance = self.better_count_spread(score, z, mid_counts, unscored)
+                    means.append((mean, w))
+                    spread += w * variance
+                average = sum(m * w for m, w in means) / weight_total
+                spread = (spread + sum(w * (m - average) ** 2 for m, w in means)) / weight_total
+                bits = math.log2(math.sqrt(2 * math.pi * math.e * spread))
+                cost = min(math.log2(size), max(1.0, bits + ESTIMATE_BITS_OFFSET))
+            else:
+                cost = math.log2(size)
+            total += cost * run
+            if score:
+                counts[score] = counts.get(score, 0) + run
+            else:
+                unscored += run
+            ranked += run
+            start = end
         return round(total)
 
-    def offset_mid(self):
-        """Compare against the item `offset` places above the low bound, if it is in range."""
-        candidate = self.low_index + self.offset
-        if candidate <= self.high_index:
-            return candidate
-        return (self.low_index + self.high_index) // 2
-
     def calculate_mid(self):
-        # Uses the offset while searching the bottom window; once the search has
-        # expanded above it (high bound at or above the window's top), always
-        # uses the arithmetic midpoint.
-        if (self.initial_low_bound is not None and self.initial_low_bound > 0
-                and self.high_index <= self.initial_low_bound):
-            return (self.low_index + self.high_index) // 2
-        return self.offset_mid()
+        """The ranked item to compare against next: the one that splits the
+        remaining likely positions in half."""
+        low, high = self.low_index, self.high_index
+        if high <= low:
+            return min(low, len(self.sorted_list) - 1)
+        weights = self.position_weights
+        if len(weights) != len(self.sorted_list) + 1:
+            return (low + high - 1) // 2
+        half = sum(weights[low:high + 1]) / 2
+        running = 0.0
+        for index in range(low, high):
+            running += weights[index]
+            if running >= half:
+                return index
+        return high - 1
 
     def reset_binary_range(self):
-        # Items arrive roughly sorted by score, so start by searching only
-        # the bottom 2 * offset entries of the sorted list.
-        self.high_index = len(self.sorted_list) - 1
-        self.low_index = max(0, self.high_index - 2 * self.offset)
-        self.initial_low_bound = self.low_index
-        self.initial_estimated_midpoint = self.offset_mid()
+        """Start the search for the next item over the whole ranked list."""
+        self.low_index = 0
+        self.high_index = len(self.sorted_list)
+        if self.current_index >= len(self.unsorted_list):
+            self.position_weights = []
+            self.update_debug_info()
+            return
+        ranked = len(self.sorted_list)
+        # Refit often early on, then every 200 items (it costs a little time).
+        if self.score_noise is None or (ranked < 200 and ranked % 20 == 0) or ranked % 200 == 0:
+            self.score_noise = self.fit_score_noise()
+        self.position_weights = self.compute_position_weights(self.unsorted_list[self.current_index])
         self.unsorted_comparisons_remaining = self.estimated_unsorted_comparisons_remaining()
         self.update_debug_info()
 
@@ -739,7 +850,7 @@ class AniMangaRanker:
         self.unsorted_list = items
         self.sorted_list = [items[0]]
         self.current_index = 1
-        self.window_expansions = 0
+        self.score_noise = None
         self.reset_binary_range()
         self.update_progress()
         self.show_comparisons_left()
@@ -817,32 +928,15 @@ class AniMangaRanker:
             self.unsorted_comparisons_remaining -= 1
             self.show_comparisons_left()
 
-        if self.low_index >= self.high_index:
-            expand_search = (new_item_wins
-                             and self.initial_low_bound is not None
-                             and self.initial_low_bound != 0
-                             and self.low_index == self.initial_low_bound)
-            if expand_search:
-                self.window_expansions += 1
-                # The new item beat the top of the initial search window,
-                # so keep searching in the rest of the list above it.
-                # (Not including that top item, which it has already beaten.)
-                self.high_index = self.initial_low_bound - 1
-                self.low_index = 0
-                self.update_comparison_gui()
-            else:
-                self.insert_current_item(self.low_index if new_item_wins else self.low_index + 1)
+        mid = self.calculate_mid()
+        if new_item_wins:
+            self.high_index = mid       # It belongs at or above `mid`.
         else:
-            mid = self.calculate_mid()
-            if new_item_wins:
-                self.high_index = mid - 1
-            else:
-                self.low_index = mid + 1
-            if self.low_index > self.high_index:
-                # The range is empty, so low_index is where the item belongs.
-                self.insert_current_item(self.low_index)
-            else:
-                self.update_comparison_gui()
+            self.low_index = mid + 1    # It belongs below `mid`.
+        if self.low_index >= self.high_index:
+            self.insert_current_item(self.low_index)
+        else:
+            self.update_comparison_gui()
         self.save_progress()
 
     @log_errors
@@ -980,8 +1074,10 @@ class AniMangaRanker:
     def save_edited_list(self):
         set_display("editModal", "none")
         self.set_text("progressLabel", "Edited sorted list saved.")
+        self.score_noise = None
+        self.reset_binary_range()  # Restart the current item's search on the new order.
+        self.show_comparisons_left()
         self.save_progress()
-        self.update_debug_info()
         self.update_comparison_gui()
 
     @log_errors
@@ -997,11 +1093,14 @@ class AniMangaRanker:
     @log_errors
     def update_debug_info(self):
         current_mid = self.calculate_mid()
+        weights = self.position_weights
+        likely = max(range(len(weights)), key=weights.__getitem__) if weights else None
+        noise = f"{self.score_noise:.2f}" if self.score_noise is not None else "N/A"
         el("debugInfo").innerText = (
-            f"Low bound: {self.title_at(self.low_index)} (index {self.low_index})\n"
-            f"High bound: {self.title_at(self.high_index)} (index {self.high_index})\n"
-            f"Initial midpoint: {self.title_at(self.initial_estimated_midpoint)} (index {self.initial_estimated_midpoint})\n"
-            f"Current midpoint: {self.title_at(current_mid)} (index {current_mid})"
+            f"Possible positions: {self.low_index} to {self.high_index}\n"
+            f"Most likely position: {likely}\n"
+            f"Comparing with: {self.title_at(current_mid)} (index {current_mid})\n"
+            f"Fitted score noise: {noise}"
         )
 
     # ---------- Saving / loading (localStorage) ----------
@@ -1014,11 +1113,7 @@ class AniMangaRanker:
             "current_index": self.current_index,
             "low_index": self.low_index,
             "high_index": self.high_index,
-            "offset": self.offset,
-            "initial_estimated_midpoint": self.initial_estimated_midpoint,
-            "initial_low_bound": self.initial_low_bound,
             "unsorted_comparisons_remaining": self.unsorted_comparisons_remaining,
-            "window_expansions": self.window_expansions,
             "seasonDropdown": el("seasonDropdown").value,
             "yearDropdown": el("yearDropdown").value,
             "username": el("usernameInput").value,
@@ -1038,13 +1133,8 @@ class AniMangaRanker:
         self.unsorted_list = state.get("unsorted_list", [])
         self.sorted_list = state.get("sorted_list", [])
         self.current_index = state.get("current_index", 0)
-        self.low_index = state.get("low_index", 0)
-        self.high_index = state.get("high_index", 0)
-        self.offset = state.get("offset", 15)
-        self.initial_estimated_midpoint = state.get("initial_estimated_midpoint", None)
-        self.initial_low_bound = state.get("initial_low_bound", None)
         self.unsorted_comparisons_remaining = state.get("unsorted_comparisons_remaining", 0)
-        self.window_expansions = state.get("window_expansions", 0)
+        self.score_noise = None
 
         el("usernameInput").value = state.get("username", "")
         for cb, default in CHECKBOX_DEFAULTS.items():
