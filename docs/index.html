@@ -745,6 +745,7 @@ class AniMangaRanker:
         season_dropdown.value = current_season
         if season_dropdown.value != current_season:
             season_dropdown.value = "All"  # The selected season no longer has any entries.
+        current_season = season_dropdown.value  # Filter the years by the season actually shown.
 
         # ...and year counts respect the selected season.
         year_counts = {}
