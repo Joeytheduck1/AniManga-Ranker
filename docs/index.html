@@ -8,12 +8,27 @@
     <link rel="stylesheet" href="https://pyscript.net/snapshots/2024.9.2/core.css" />
     <script type="module" src="https://pyscript.net/snapshots/2024.9.2/core.js"></script>
     <style>
+      /* Colours modelled on AniList's dark theme */
+      :root {
+        --bg: #0b1622;
+        --panel: #151f2e;
+        --panel-raised: #1f2b3d;
+        --panel-press: #24364d;
+        --line: #26334a;
+        --text: #9fadbd;
+        --text-strong: #edf1f5;
+        --text-dim: #728aa1;
+        --accent: #3db4f2;
+        --accent-hover: #2a9fdc;
+        --font: "Overpass", -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      }
       html, body {
         height: 100%;
         margin: 0;
         padding: 0;
-        background-color: #2e2e2e;
-        color: #f8f8f2;
+        background-color: var(--bg);
+        color: var(--text-strong);
+        font-family: var(--font);
       }
       /* Full-width, full-height page layout */
       .container {
@@ -24,20 +39,20 @@
         margin: 0;
         padding: 20px 0;   /* no horizontal padding so bottom buttons reach the edges */
         box-sizing: border-box;
-        font-family: Arial, sans-serif;
+        font-family: var(--font);
       }
       header {
         flex: 0 0 auto;
         text-align: center;
         padding: 10px 20px;
-        background-color: #2e2e2e;
+        background-color: var(--bg);
         margin-bottom: 10px;
-        border-bottom: 1px solid #444;
+        border-bottom: 1px solid var(--line);
       }
       header h1 {
         margin: 0;
         font-size: 1.8em;
-        color: #f8f8f2;
+        color: var(--text-strong);
       }
       .control-panel {
         flex: 0 0 auto;
@@ -47,8 +62,8 @@
       .settings-card {
         max-width: 1000px;
         margin: 0 auto 10px;
-        background: #363636;
-        border: 1px solid #444;
+        background: var(--panel);
+        border: 1px solid var(--line);
         border-radius: 8px;
         padding: 6px 12px;
       }
@@ -68,7 +83,7 @@
       }
       .auto-save-text {
         margin-left: 10px;
-        color: #aaa;
+        color: var(--text-dim);
         font-style: italic;
       }
       .format-filters {
@@ -123,7 +138,7 @@
       #progressBar {
         width: min(400px, 90%);
         height: 14px;
-        accent-color: #8be9fd;
+        accent-color: var(--accent);
       }
       .progress-row {
         gap: 4px 14px;
@@ -131,7 +146,7 @@
       .key-hint {
         text-align: center;
         font-size: 13px;
-        color: #aaa;
+        color: var(--text-dim);
         margin-top: 4px;
       }
       #seasonYearGroup {
@@ -166,11 +181,11 @@
         transition: border-color 0.15s, background-color 0.15s, transform 0.05s;
       }
       .comparison-button:hover {
-        border-color: #8be9fd;
+        border-color: var(--accent);
       }
       .comparison-button:active {
         transform: scale(0.99);
-        background-color: #4a6670;
+        background-color: var(--panel-press);
       }
       /* Key hint in the bottom corner of each card */
       .comparison-button::after {
@@ -181,15 +196,15 @@
         right: 0;
         text-align: center;
         font-size: 13px;
-        color: #bbb;
+        color: var(--text-dim);
       }
       .vs-badge {
         position: absolute;
         left: 50%;
         top: 50%;
         transform: translate(-50%, -50%);
-        background: #2e2e2e;
-        border: 2px solid #8be9fd;
+        background: var(--bg);
+        border: 2px solid var(--accent);
         border-radius: 50%;
         width: 44px;
         height: 44px;
@@ -221,6 +236,49 @@
         margin-bottom: 10px;
         opacity: 0.85;
       }
+      .comparison-button .group-count {
+        font-size: 13px;
+        color: var(--text-dim);
+        margin: -6px 0 8px;
+      }
+      /* Grouped series: every part's poster, shrinking to fit the card */
+      /* Columns and poster size are set by layoutPosterGrids() to fit the card */
+      .comparison-button .poster-grid {
+        flex: 1 1 auto;
+        min-height: 0;
+        width: 100%;
+        overflow: hidden;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+        gap: 10px;
+        align-content: center;
+        justify-content: center;
+        justify-items: center;
+      }
+      .comparison-button .poster-grid figure {
+        margin: 0;
+        width: 100%;
+      }
+      .comparison-button .poster-grid img {
+        width: 100%;
+        aspect-ratio: 23 / 33;
+        object-fit: cover;
+        border-radius: 6px;
+        display: block;
+      }
+      /* One line per caption (full name on hover), so the layout can plan for it */
+      .comparison-button .poster-grid figcaption {
+        font-size: 13px;
+        margin-top: 4px;
+        text-align: center;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .comparison-button .poster-grid figure {
+        min-width: 0;
+        overflow: hidden;
+      }
       .comparison-button .image-container {
         flex: 1 1 auto;
         width: 100%;
@@ -238,15 +296,17 @@
         border-radius: 6px;
       }
       button {
-        background-color: #555;
-        color: white;
+        background-color: var(--accent);
+        color: #fff;
+        font-family: var(--font);
+        font-weight: 600;
         border: none;
         border-radius: 4px;
         padding: 8px 16px;
         cursor: pointer;
       }
       button:hover {
-        background-color: #666;
+        background-color: var(--accent-hover);
       }
       .modal {
         display: none;
@@ -257,16 +317,16 @@
         width: 100%;
         height: 100%;
         overflow: auto;
-        background-color: rgba(0, 0, 0, 0.4);
+        background-color: rgba(11, 22, 34, 0.75);
       }
       .modal-content {
-        background-color: #333;
+        background-color: var(--panel);
         margin: 10% auto;
         padding: 20px;
-        border: 1px solid #888;
+        border: 1px solid var(--line);
         width: 80%;
         max-width: 600px;
-        color: #f8f8f2;
+        color: var(--text-strong);
       }
       .modal-content button {
         margin: 5px;
@@ -280,7 +340,7 @@
         font-style: italic;
       }
       #restoreModal .modal-content {
-        color: #fff;
+        color: var(--text-strong);
         border-radius: 5px;
       }
       #restoreModal h2 {
@@ -290,17 +350,17 @@
       .drag-item {
         padding: 8px;
         margin: 4px 0;
-        border: 1px solid #666;
+        border: 1px solid var(--line);
         border-radius: 4px;
-        background-color: #444;
+        background-color: var(--panel-raised);
         cursor: move;
         transition: background-color 0.3s;
       }
       .drag-item:hover {
-        background-color: #555;
+        background-color: var(--panel-press);
       }
       .drag-item.selected {
-        outline: 2px solid #8be9fd;
+        outline: 2px solid var(--accent);
       }
       .edit-tools {
         display: flex;
@@ -319,8 +379,8 @@
         position: fixed;
         top: 40px;
         right: 5px;
-        background: rgba(0, 0, 0, 0.7);
-        color: #fff;
+        background: rgba(11, 22, 34, 0.9);
+        color: var(--text-strong);
         padding: 5px;
         font-size: 12px;
         z-index: 9999;
@@ -330,13 +390,13 @@
         position: fixed;
         top: 5px;
         right: 5px;
-        background: #555;
+        background: var(--panel-raised);
         color: white;
         padding: 3px 6px;
         z-index: 10000;
         cursor: pointer;
         border-radius: 4px;
-        font-family: Arial, sans-serif;
+        font-family: var(--font);
         font-size: 11px;
         opacity: 0.6;
       }
@@ -359,6 +419,61 @@
           padding: 12px 8px 32px;
           font-size: 16px;
         }
+        .comparison-button .poster-grid {
+          gap: 6px;
+        }
+        .comparison-button .poster-grid figcaption {
+          font-size: 11px;
+        }
+      }
+          /* Comparison cards are panels rather than blue buttons */
+      .comparison-button {
+        background-color: var(--panel);
+        color: var(--text-strong);
+        font-weight: normal;
+      }
+      .comparison-button:hover {
+        background-color: var(--panel-raised);
+      }
+      .comparison-button:active {
+        background-color: var(--panel-press);
+      }
+      input[type="text"],
+      input[type="number"],
+      select {
+        background: var(--panel-raised);
+        color: var(--text-strong);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 5px 8px;
+        font-family: var(--font);
+      }
+      input[type="checkbox"] {
+        accent-color: var(--accent);
+      }
+      fieldset {
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        color: var(--text);
+      }
+      legend,
+      .settings-card summary {
+        color: var(--text-strong);
+      }
+      .control-panel,
+      .settings-card label {
+        color: var(--text);
+      }
+      #debugToggle {
+        color: var(--text);
+        font-weight: normal;
+      }
+      .disclaimer {
+        flex-shrink: 0;
+        padding: 8px 16px 0;
+        text-align: center;
+        font-size: 11px;
+        color: var(--text-dim);
       }
     </style>
   </head>
@@ -458,6 +573,7 @@
           </div>
         </button>
       </div>
+      <footer class="disclaimer">AniManga Ranker is a fan-made tool and is not affiliated with, endorsed by, or connected to AniList. List data comes from the public AniList API.</footer>
     </div>
     </div>
 
@@ -555,11 +671,40 @@
         const comparisonPanel = document.querySelector(".comparison-panel");
         const headerHeight = header ? header.offsetHeight : 0;
         const controlPanelHeight = controlPanel ? controlPanel.offsetHeight : 0;
+        const disclaimer = document.querySelector(".disclaimer");
+        const disclaimerHeight = disclaimer ? disclaimer.offsetHeight : 0;
         const containerPadding = 40; // .container has 20px top + 20px bottom padding
         const extraMargins = 20;     // header/control-panel margins; adjust to fine-tune
-        const usedHeight = headerHeight + controlPanelHeight + containerPadding + extraMargins;
+        const usedHeight = headerHeight + controlPanelHeight + disclaimerHeight + containerPadding + extraMargins;
         comparisonPanel.style.height = (window.innerHeight - usedHeight) + "px";
+        if (window.layoutPosterGrids) window.layoutPosterGrids();
       }
+      // Grouped cards: try every column count and use the one that gives the
+      // largest posters that still fit the card (posters keep a 23:33 shape).
+      const POSTER_RATIO = 23 / 33;
+      function layoutPosterGrids() {
+        document.querySelectorAll(".poster-grid").forEach(function (grid) {
+          const count = grid.children.length;
+          if (!count) return;
+          const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
+          const caption = grid.querySelector("figcaption");
+          const captionHeight = caption ? caption.offsetHeight + 4 : 0;
+          const width = grid.clientWidth;
+          const height = grid.clientHeight;
+          let best = { columns: count, size: 0 };
+          for (let columns = 1; columns <= count; columns++) {
+            const rows = Math.ceil(count / columns);
+            const byWidth = (width - gap * (columns - 1)) / columns;
+            const byHeight = ((height - gap * (rows - 1)) / rows - captionHeight) * POSTER_RATIO;
+            const size = Math.min(byWidth, byHeight);
+            if (size > best.size) best = { columns: columns, size: size };
+          }
+          const size = Math.max(1, Math.floor(best.size));
+          grid.style.gridTemplateColumns = "repeat(" + best.columns + ", " + size + "px)";
+        });
+      }
+      window.layoutPosterGrids = layoutPosterGrids;
+      window.addEventListener("resize", layoutPosterGrids);
       window.addEventListener("load", adjustComparisonPanelHeight);
       document.getElementById("settingsPanel").addEventListener("toggle", adjustComparisonPanelHeight);
       window.addEventListener("resize", adjustComparisonPanelHeight);
@@ -581,7 +726,8 @@ ANILIST_API_URL = "https://graphql.anilist.co/"
 STORAGE_KEY = "aniRankerState"
 
 # Each item is a [id, title, cover, score, season, seasonYear] list. A grouped
-# series has a 7th field: the titles of its entries, first to last.
+# series has a 7th field: its entries, first to last, each as [title, cover]
+# (sessions saved before covers were kept have plain titles there).
 # (The first six fields are kept as-is so previously saved progress still loads.)
 ID, TITLE, COVER, SCORE, SEASON, YEAR, MEMBERS = range(7)
 
@@ -868,7 +1014,8 @@ class AniMangaRanker:
                 scores = [item[SCORE] for item in items if item[SCORE]]
                 average = round(sum(scores) / len(scores), 1) if scores else 0
                 merged = [first[ID], first[TITLE], first[COVER],
-                          average, first[SEASON], first[YEAR], [item[TITLE] for item in items]]
+                          average, first[SEASON], first[YEAR],
+                          [[item[TITLE], item[COVER]] for item in items]]
             grouped[home_bucket[root]].append(merged)
         return grouped
 
@@ -1073,14 +1220,32 @@ class AniMangaRanker:
         self.set_text("progressLabel", f"{inserted} of {total} ranked ({percentage:.1f}%)")
 
     @staticmethod
-    def other_parts(item):
+    def group_entries(item):
+        """(title, cover) for every entry of a grouped series, first to last.
+        Empty for a single entry. Older saves have no covers for the parts."""
+        if len(item) <= MEMBERS:
+            return []
+        return [(m[0], m[1]) if isinstance(m, list) else (m, "") for m in item[MEMBERS]]
+
+    @classmethod
+    def other_parts(cls, item):
         """Titles of a grouped series' other entries (empty for a single entry)."""
-        return item[MEMBERS][1:] if len(item) > MEMBERS else []
+        return [title for title, _ in cls.group_entries(item)[1:]]
 
     @classmethod
     def button_html(cls, item, with_image):
         # Escape the titles and URL so characters like < or " in a title show as text.
         title = html.escape(item[TITLE])
+        entries = cls.group_entries(item)
+        if with_image and entries and all(cover for _, cover in entries):
+            # A grouped series: every part's poster with its name under it.
+            posters = "".join(
+                f'<figure><img src="{html.escape(cover)}" alt="Cover for {html.escape(name)}">'
+                f'<figcaption title="{html.escape(name)}">{html.escape(name)}</figcaption></figure>'
+                for name, cover in entries)
+            return (f'<div class="title">{title}</div>'
+                    f'<div class="group-count">{len(entries)} entries grouped</div>'
+                    f'<div class="poster-grid">{posters}</div>')
         parts = "<br>".join(html.escape(t) for t in cls.other_parts(item))
         result = f'<div class="title">{title}</div>'
         if parts:
@@ -1114,6 +1279,7 @@ class AniMangaRanker:
             else:
                 button.classList.add("no-image")
             button.innerHTML = self.button_html(item, with_image)
+        window.layoutPosterGrids()
         self.update_progress()
         self.update_debug_info()
 
