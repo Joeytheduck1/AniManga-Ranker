@@ -218,6 +218,20 @@
       .drag-item:hover {
         background-color: #555;
       }
+      .drag-item.selected {
+        outline: 2px solid #8be9fd;
+      }
+      .edit-tools {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        justify-content: center;
+        margin-bottom: 10px;
+      }
+      .edit-tools input[type="number"] {
+        width: 5em;
+      }
       /* Debug info panel and toggle button */
       #debugInfo {
         display: none;
@@ -296,6 +310,7 @@
             <button id="fetchMangaButton">Fetch Manga List</button>
             <button id="editSortedButton">Edit Sorted List</button>
             <button id="finishEarlyButton">Finish List Early</button>
+            <button id="undoButton" title="Undo your last answer (Ctrl+Z)">Undo</button>
           </div>
           <div class="dropdown-group">
             <label for="seasonDropdown">Season:</label>
@@ -323,7 +338,13 @@
     <div id="editModal" class="modal">
       <div class="modal-content">
         <h2>Edit Sorted List</h2>
-        <p class="drag-hint">Drag and drop to adjust your list</p>
+        <p class="drag-hint">Drag and drop to adjust your list, or click a title and move it to a position</p>
+        <div class="edit-tools">
+          <input type="text" id="editSearch" placeholder="Search titles" />
+          <span id="editSearchCount"></span>
+          <label>Move selected to #<input type="number" id="moveToInput" min="1" /></label>
+          <button id="moveToButton">Move</button>
+        </div>
         <div id="editModalContent"></div>
         <div class="modal-buttons">
           <button id="saveEditButton">Save</button>
@@ -338,6 +359,9 @@
         <h2>Final Ranking</h2>
         <div id="finalModalContent"></div>
         <div class="modal-buttons">
+          <button id="copyRankingButton">Copy</button>
+          <button id="downloadTxtButton">Download .txt</button>
+          <button id="downloadCsvButton">Download .csv</button>
           <button id="closeFinalButton">Close</button>
         </div>
       </div>
@@ -354,12 +378,42 @@
     </div>
 
     <script>
-      // Escape closes the Edit Sorted List modal
+      // Keyboard: Escape closes the Edit Sorted List modal. When no window is
+      // open and you aren't typing, Left/1 and Right/2 pick a side and Ctrl+Z undoes.
       document.addEventListener("keydown", function (event) {
         if (event.key === "Escape") {
           document.getElementById("editModal").style.display = "none";
+          return;
+        }
+        const tag = (event.target.tagName || "").toLowerCase();
+        if (tag === "input" || tag === "select" || tag === "textarea") return;
+        const modalOpen = Array.from(document.querySelectorAll(".modal"))
+          .some(function (m) { return m.style.display === "block"; });
+        if (modalOpen || event.repeat) return;
+        let button = null;
+        if (event.key === "ArrowLeft" || event.key === "1") button = "compButton1";
+        else if (event.key === "ArrowRight" || event.key === "2") button = "compButton2";
+        else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") button = "undoButton";
+        if (button) {
+          event.preventDefault();
+          document.getElementById(button).click();
         }
       });
+
+      // Used by the Final Ranking window's export buttons
+      window.copyText = function (text) {
+        return navigator.clipboard.writeText(text);
+      };
+      window.downloadText = function (filename, text, mimeType) {
+        const url = URL.createObjectURL(new Blob([text], { type: mimeType }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      };
 
       // Toggle debug info visibility
       document.getElementById("debugToggle").addEventListener("click", function () {
@@ -388,7 +442,9 @@
 import asyncio, html, inspect, json, math, random
 from functools import wraps
 from itertools import groupby
-from js import document, console, localStorage
+import csv
+import io
+from js import document, console, localStorage, window
 from pyodide.http import pyfetch
 from pyodide.ffi import create_proxy
 
@@ -415,6 +471,7 @@ SERIES_RELATIONS = {"PREQUEL", "SEQUEL", "SIDE_STORY", "PARENT"}
 # 10-point units (scaled to the user's scoring system). The best fit to the
 # answers so far is used.
 NOISE_CANDIDATES = [0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0]
+UNDO_LIMIT = 200          # Answers that can be undone (also kept in saved progress)
 NOISE_SAMPLE_SIZE = 300   # Ranked items used to fit the noise (keeps it fast)
 UNIFORM_SHARE = 0.1       # Part of every guess spread evenly, so a bad guess costs little
 ESTIMATE_BITS_OFFSET = -0.5  # Comparisons per item vs. the guess's spread in bits (fitted by simulation)
@@ -503,7 +560,9 @@ class AniMangaRanker:
         self.position_weights = []  # How likely each position is, for the item being ranked
         self.score_noise = None     # Fitted from the ranking so far; None = fit again
         self.unsorted_comparisons_remaining = 0
-        self.drag_over_proxy = create_proxy(self.on_drag_over)
+        # One entry per answer, newest last, so answers can be undone.
+        self.undo_history = []
+        self.selected_edit_index = None  # Item picked in Edit Sorted List
 
     # ---------- DOM helpers ----------
     def set_text(self, element_id, text):
@@ -851,6 +910,7 @@ class AniMangaRanker:
         self.sorted_list = [items[0]]
         self.current_index = 1
         self.score_noise = None
+        self.undo_history = []
         self.reset_binary_range()
         self.update_progress()
         self.show_comparisons_left()
@@ -924,6 +984,15 @@ class AniMangaRanker:
     def handle_comparison(self, new_item_wins):
         if self.current_index >= len(self.unsorted_list):
             return  # Nothing left to rank (or no list fetched yet).
+        step = {
+            "index": self.current_index,
+            "low": self.low_index,
+            "high": self.high_index,
+            "estimate": self.unsorted_comparisons_remaining,
+            "inserted_at": None,
+        }
+        self.undo_history.append(step)
+        del self.undo_history[:-UNDO_LIMIT]
         if self.unsorted_comparisons_remaining > 0:
             self.unsorted_comparisons_remaining -= 1
             self.show_comparisons_left()
@@ -934,21 +1003,66 @@ class AniMangaRanker:
         else:
             self.low_index = mid + 1    # It belongs below `mid`.
         if self.low_index >= self.high_index:
+            step["inserted_at"] = self.low_index
             self.insert_current_item(self.low_index)
         else:
             self.update_comparison_gui()
         self.save_progress()
 
     @log_errors
+    def undo(self):
+        """Take back the last answer, including placing an item if it placed one."""
+        if not self.undo_history:
+            self.set_text("progressLabel", "Nothing to undo.")
+            return
+        step = self.undo_history.pop()
+        if step["inserted_at"] is not None:
+            self.sorted_list.pop(step["inserted_at"])
+            self.current_index = step["index"]
+            set_display("finalModal", "none")
+            self.position_weights = self.compute_position_weights(self.unsorted_list[self.current_index])
+        self.low_index = step["low"]
+        self.high_index = step["high"]
+        self.unsorted_comparisons_remaining = step["estimate"]
+        self.show_comparisons_left()
+        self.update_comparison_gui()
+        self.update_progress()
+        self.save_progress()
+
+    @log_errors
     def show_final_results(self):
-        lines = ["Final Ranking (Best to Worst):\n"]
+        el("finalModalContent").innerText = "Final Ranking (Best to Worst):\n\n" + self.ranking_text()
+        set_display("finalModal", "block")
+        self.set_text("progressLabel", "Ranking complete!")
+
+    def ranking_text(self):
+        lines = []
         for i, item in enumerate(self.sorted_list, 1):
             lines.append(f"{i}. {item[TITLE]}")
             lines.extend(f"      + {title}" for title in self.other_parts(item))
-        final_text = "\n".join(lines) + "\n"
-        el("finalModalContent").innerText = final_text
-        set_display("finalModal", "block")
-        self.set_text("progressLabel", "Ranking complete!")
+        return "\n".join(lines) + "\n"
+
+    def ranking_csv(self):
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(["Rank", "Title", "Also includes", "AniList ID",
+                         "AniList score", "Season", "Year"])
+        for i, item in enumerate(self.sorted_list, 1):
+            writer.writerow([i, item[TITLE], "; ".join(self.other_parts(item)), item[ID],
+                             item[SCORE], (item[SEASON] or "").capitalize(), item[YEAR] or ""])
+        return out.getvalue()
+
+    @log_errors
+    def copy_ranking(self):
+        window.copyText(self.ranking_text())
+        self.set_text("progressLabel", "Ranking copied to the clipboard.")
+
+    @log_errors
+    def download_ranking(self, kind):
+        if kind == "csv":
+            window.downloadText("anime-ranking.csv", self.ranking_csv(), "text/csv")
+        else:
+            window.downloadText("anime-ranking.txt", self.ranking_text(), "text/plain")
 
     @log_errors
     def finish_early(self):
@@ -1037,43 +1151,89 @@ class AniMangaRanker:
     # ---------- Edit Sorted List modal ----------
     @log_errors
     def edit_sorted_list(self):
+        # Answers made before an edit can't be undone afterwards.
+        self.undo_history = []
+        self.selected_edit_index = None
+        el("editSearch").value = ""
+        el("moveToInput").value = ""
         set_display("editModal", "block")
         self.refresh_edit_modal()
 
-    def on_drag_start(self, e, index):
-        e.dataTransfer.setData("text/plain", str(index))
+    @staticmethod
+    def edit_row_index(e):
+        row = e.target.closest(".drag-item")
+        return int(row.getAttribute("data-index")) if row else None
+
+    def on_drag_start(self, e):
+        index = self.edit_row_index(e)
+        if index is not None:
+            e.dataTransfer.setData("text/plain", str(index))
 
     def on_drag_over(self, e):
         e.preventDefault()
 
-    def on_drop(self, e, index):
+    @log_errors
+    def on_drop(self, e):
         e.preventDefault()
-        src_index = int(e.dataTransfer.getData("text/plain"))
-        if src_index != index:
-            self.sorted_list.insert(index, self.sorted_list.pop(src_index))
-            self.refresh_edit_modal()
+        target = self.edit_row_index(e)
+        source = e.dataTransfer.getData("text/plain")
+        if target is not None and source != "":
+            self.move_item(int(source), target)
 
     @log_errors
-    def refresh_edit_modal(self):
-        content = el("editModalContent")
-        content.innerHTML = ""
-        ol = document.createElement("ol")
+    def on_edit_click(self, e):
+        index = self.edit_row_index(e)
+        if index is not None:
+            self.selected_edit_index = index
+            el("moveToInput").value = str(index + 1)
+            self.refresh_edit_modal(scroll=False)
+
+    def move_item(self, source, target):
+        if source == target:
+            return
+        self.sorted_list.insert(target, self.sorted_list.pop(source))
+        self.selected_edit_index = target
+        self.reset_binary_range()  # Restart the current item's search on the new order.
+        self.update_comparison_gui()
+        self.refresh_edit_modal()
+
+    @log_errors
+    def move_selected(self):
+        if self.selected_edit_index is None:
+            self.set_text("editSearchCount", "Click a title first.")
+            return
+        try:
+            position = int(el("moveToInput").value)
+        except ValueError:
+            return
+        position = max(1, min(len(self.sorted_list), position))
+        self.move_item(self.selected_edit_index, position - 1)
+
+    @log_errors
+    def refresh_edit_modal(self, scroll=True):
+        """Draw the editable list, showing only titles that match the search box."""
+        query = (el("editSearch").value or "").strip().lower()
+        rows = []
         for idx, item in enumerate(self.sorted_list):
-            li = document.createElement("li")
             parts = self.other_parts(item)
-            li.innerText = f"{item[TITLE]} (also includes: {', '.join(parts)})" if parts else item[TITLE]
-            li.className = "drag-item"
-            li.setAttribute("draggable", "true")
-            li.addEventListener("dragstart", create_proxy(lambda e, i=idx: self.on_drag_start(e, i)))
-            li.addEventListener("dragover", self.drag_over_proxy)
-            li.addEventListener("drop", create_proxy(lambda e, i=idx: self.on_drop(e, i)))
-            ol.appendChild(li)
-        content.appendChild(ol)
+            label = f"{item[TITLE]} (also includes: {', '.join(parts)})" if parts else item[TITLE]
+            if query and query not in label.lower():
+                continue
+            selected = " selected" if idx == self.selected_edit_index else ""
+            rows.append(f'<div class="drag-item{selected}" draggable="true" data-index="{idx}">'
+                        f'{idx + 1}. {html.escape(label)}</div>')
+        el("editModalContent").innerHTML = "".join(rows)
+        self.set_text("editSearchCount", f"{len(rows)} of {len(self.sorted_list)} shown" if query else "")
+        if scroll and self.selected_edit_index is not None:
+            row = document.querySelector(f'#editModalContent [data-index="{self.selected_edit_index}"]')
+            if row:
+                row.scrollIntoView(False)
 
     @log_errors
     def save_edited_list(self):
         set_display("editModal", "none")
         self.set_text("progressLabel", "Edited sorted list saved.")
+        self.undo_history = []
         self.score_noise = None
         self.reset_binary_range()  # Restart the current item's search on the new order.
         self.show_comparisons_left()
@@ -1114,6 +1274,7 @@ class AniMangaRanker:
             "low_index": self.low_index,
             "high_index": self.high_index,
             "unsorted_comparisons_remaining": self.unsorted_comparisons_remaining,
+            "undo_history": self.undo_history,
             "seasonDropdown": el("seasonDropdown").value,
             "yearDropdown": el("yearDropdown").value,
             "username": el("usernameInput").value,
@@ -1134,6 +1295,7 @@ class AniMangaRanker:
         self.sorted_list = state.get("sorted_list", [])
         self.current_index = state.get("current_index", 0)
         self.unsorted_comparisons_remaining = state.get("unsorted_comparisons_remaining", 0)
+        self.undo_history = state.get("undo_history", [])
         self.score_noise = None
 
         el("usernameInput").value = state.get("username", "")
@@ -1189,6 +1351,16 @@ on("finishEarlyButton", "click", lambda e: ranker.finish_early())
 on("saveEditButton", "click", lambda e: ranker.save_edited_list())
 on("closeEditButton", "click", lambda e: ranker.close_edit_modal())
 on("closeFinalButton", "click", lambda e: set_display("finalModal", "none"))
+on("undoButton", "click", lambda e: ranker.undo())
+on("copyRankingButton", "click", lambda e: ranker.copy_ranking())
+on("downloadTxtButton", "click", lambda e: ranker.download_ranking("txt"))
+on("downloadCsvButton", "click", lambda e: ranker.download_ranking("csv"))
+on("editSearch", "input", lambda e: ranker.refresh_edit_modal(scroll=False))
+on("moveToButton", "click", lambda e: ranker.move_selected())
+on("editModalContent", "dragstart", ranker.on_drag_start)
+on("editModalContent", "dragover", ranker.on_drag_over)
+on("editModalContent", "drop", ranker.on_drop)
+on("editModalContent", "click", ranker.on_edit_click)
 on("seasonDropdown", "change", lambda e: ranker.filter_changed())
 on("yearDropdown", "change", lambda e: ranker.filter_changed())
     </script>
