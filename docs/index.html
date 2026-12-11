@@ -227,21 +227,22 @@
         margin: -6px 0 8px;
       }
       /* Grouped series: every part's poster, shrinking to fit the card */
+      /* Columns and poster size are set by layoutPosterGrids() to fit the card */
       .comparison-button .poster-grid {
         flex: 1 1 auto;
         min-height: 0;
         width: 100%;
-        overflow-y: auto;
+        overflow: hidden;
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
         gap: 10px;
-        align-content: start;
+        align-content: center;
+        justify-content: center;
         justify-items: center;
       }
       .comparison-button .poster-grid figure {
         margin: 0;
         width: 100%;
-        max-width: 200px;
       }
       .comparison-button .poster-grid img {
         width: 100%;
@@ -250,10 +251,18 @@
         border-radius: 6px;
         display: block;
       }
+      /* One line per caption (full name on hover), so the layout can plan for it */
       .comparison-button .poster-grid figcaption {
         font-size: 13px;
         margin-top: 4px;
         text-align: center;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .comparison-button .poster-grid figure {
+        min-width: 0;
+        overflow: hidden;
       }
       .comparison-button .image-container {
         flex: 1 1 auto;
@@ -394,7 +403,6 @@
           font-size: 16px;
         }
         .comparison-button .poster-grid {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
           gap: 6px;
         }
         .comparison-button .poster-grid figcaption {
@@ -600,7 +608,34 @@
         const extraMargins = 20;     // header/control-panel margins; adjust to fine-tune
         const usedHeight = headerHeight + controlPanelHeight + containerPadding + extraMargins;
         comparisonPanel.style.height = (window.innerHeight - usedHeight) + "px";
+        if (window.layoutPosterGrids) window.layoutPosterGrids();
       }
+      // Grouped cards: try every column count and use the one that gives the
+      // largest posters that still fit the card (posters keep a 23:33 shape).
+      const POSTER_RATIO = 23 / 33;
+      function layoutPosterGrids() {
+        document.querySelectorAll(".poster-grid").forEach(function (grid) {
+          const count = grid.children.length;
+          if (!count) return;
+          const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
+          const caption = grid.querySelector("figcaption");
+          const captionHeight = caption ? caption.offsetHeight + 4 : 0;
+          const width = grid.clientWidth;
+          const height = grid.clientHeight;
+          let best = { columns: count, size: 0 };
+          for (let columns = 1; columns <= count; columns++) {
+            const rows = Math.ceil(count / columns);
+            const byWidth = (width - gap * (columns - 1)) / columns;
+            const byHeight = ((height - gap * (rows - 1)) / rows - captionHeight) * POSTER_RATIO;
+            const size = Math.min(byWidth, byHeight);
+            if (size > best.size) best = { columns: columns, size: size };
+          }
+          const size = Math.max(1, Math.floor(best.size));
+          grid.style.gridTemplateColumns = "repeat(" + best.columns + ", " + size + "px)";
+        });
+      }
+      window.layoutPosterGrids = layoutPosterGrids;
+      window.addEventListener("resize", layoutPosterGrids);
       window.addEventListener("load", adjustComparisonPanelHeight);
       document.getElementById("settingsPanel").addEventListener("toggle", adjustComparisonPanelHeight);
       window.addEventListener("resize", adjustComparisonPanelHeight);
@@ -1137,7 +1172,7 @@ class AniMangaRanker:
             # A grouped series: every part's poster with its name under it.
             posters = "".join(
                 f'<figure><img src="{html.escape(cover)}" alt="Cover for {html.escape(name)}">'
-                f'<figcaption>{html.escape(name)}</figcaption></figure>'
+                f'<figcaption title="{html.escape(name)}">{html.escape(name)}</figcaption></figure>'
                 for name, cover in entries)
             return (f'<div class="title">{title}</div>'
                     f'<div class="group-count">{len(entries)} entries grouped</div>'
@@ -1175,6 +1210,7 @@ class AniMangaRanker:
             else:
                 button.classList.add("no-image")
             button.innerHTML = self.button_html(item, with_image)
+        window.layoutPosterGrids()
         self.update_progress()
         self.update_debug_info()
 
