@@ -221,6 +221,40 @@
         margin-bottom: 10px;
         opacity: 0.85;
       }
+      .comparison-button .group-count {
+        font-size: 13px;
+        color: #bbb;
+        margin: -6px 0 8px;
+      }
+      /* Grouped series: every part's poster, shrinking to fit the card */
+      .comparison-button .poster-grid {
+        flex: 1 1 auto;
+        min-height: 0;
+        width: 100%;
+        overflow-y: auto;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+        gap: 10px;
+        align-content: start;
+        justify-items: center;
+      }
+      .comparison-button .poster-grid figure {
+        margin: 0;
+        width: 100%;
+        max-width: 200px;
+      }
+      .comparison-button .poster-grid img {
+        width: 100%;
+        aspect-ratio: 23 / 33;
+        object-fit: cover;
+        border-radius: 6px;
+        display: block;
+      }
+      .comparison-button .poster-grid figcaption {
+        font-size: 13px;
+        margin-top: 4px;
+        text-align: center;
+      }
       .comparison-button .image-container {
         flex: 1 1 auto;
         width: 100%;
@@ -358,6 +392,13 @@
         .comparison-button {
           padding: 12px 8px 32px;
           font-size: 16px;
+        }
+        .comparison-button .poster-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 6px;
+        }
+        .comparison-button .poster-grid figcaption {
+          font-size: 11px;
         }
       }
     </style>
@@ -581,7 +622,8 @@ ANILIST_API_URL = "https://graphql.anilist.co/"
 STORAGE_KEY = "aniRankerState"
 
 # Each item is a [id, title, cover, score, season, seasonYear] list. A grouped
-# series has a 7th field: the titles of its entries, first to last.
+# series has a 7th field: its entries, first to last, each as [title, cover]
+# (sessions saved before covers were kept have plain titles there).
 # (The first six fields are kept as-is so previously saved progress still loads.)
 ID, TITLE, COVER, SCORE, SEASON, YEAR, MEMBERS = range(7)
 
@@ -868,7 +910,8 @@ class AniMangaRanker:
                 scores = [item[SCORE] for item in items if item[SCORE]]
                 average = round(sum(scores) / len(scores), 1) if scores else 0
                 merged = [first[ID], first[TITLE], first[COVER],
-                          average, first[SEASON], first[YEAR], [item[TITLE] for item in items]]
+                          average, first[SEASON], first[YEAR],
+                          [[item[TITLE], item[COVER]] for item in items]]
             grouped[home_bucket[root]].append(merged)
         return grouped
 
@@ -1073,14 +1116,32 @@ class AniMangaRanker:
         self.set_text("progressLabel", f"{inserted} of {total} ranked ({percentage:.1f}%)")
 
     @staticmethod
-    def other_parts(item):
+    def group_entries(item):
+        """(title, cover) for every entry of a grouped series, first to last.
+        Empty for a single entry. Older saves have no covers for the parts."""
+        if len(item) <= MEMBERS:
+            return []
+        return [(m[0], m[1]) if isinstance(m, list) else (m, "") for m in item[MEMBERS]]
+
+    @classmethod
+    def other_parts(cls, item):
         """Titles of a grouped series' other entries (empty for a single entry)."""
-        return item[MEMBERS][1:] if len(item) > MEMBERS else []
+        return [title for title, _ in cls.group_entries(item)[1:]]
 
     @classmethod
     def button_html(cls, item, with_image):
         # Escape the titles and URL so characters like < or " in a title show as text.
         title = html.escape(item[TITLE])
+        entries = cls.group_entries(item)
+        if with_image and entries and all(cover for _, cover in entries):
+            # A grouped series: every part's poster with its name under it.
+            posters = "".join(
+                f'<figure><img src="{html.escape(cover)}" alt="Cover for {html.escape(name)}">'
+                f'<figcaption>{html.escape(name)}</figcaption></figure>'
+                for name, cover in entries)
+            return (f'<div class="title">{title}</div>'
+                    f'<div class="group-count">{len(entries)} entries grouped</div>'
+                    f'<div class="poster-grid">{posters}</div>')
         parts = "<br>".join(html.escape(t) for t in cls.other_parts(item))
         result = f'<div class="title">{title}</div>'
         if parts:
