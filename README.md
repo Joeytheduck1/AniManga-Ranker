@@ -6,7 +6,7 @@ Rank your AniList anime or manga from best to worst by picking between two shows
 
 [Changelog](https://github.com/Joeytheduck1/AniManga-Ranker/wiki/Changelog) | [Planned Features](https://github.com/Joeytheduck1/AniManga-Ranker/wiki/Planned-Features)
 
-<!-- SCREENSHOT: main comparison screen (two cards side by side). Replace this comment with your image. -->
+![](https://files.catbox.moe/p1nmtw.png)
 
 > **Who made this:** I'm not a programmer. GitHub Copilot wrote almost all of the original code from my instructions, and Claude (Claude Code) later cleaned it up, fixed bugs and added the newer features. My part was deciding what it should do and testing it.
 
@@ -34,9 +34,9 @@ Your AniList profile must be **public**.
 5. Keep going until every show is placed. The progress bar shows how far you are and about how many picks are left.
 6. Your final ranking opens in a window where you can copy it or download it as a .txt or .csv file.
 
-<!-- SCREENSHOT: Settings card with the list and format checkboxes. Replace this comment with your image. -->
+![](https://files.catbox.moe/1y8tgw.png)
 
-<!-- SCREENSHOT: a grouped series card showing all its posters. Replace this comment with your image. -->
+![](https://files.catbox.moe/1ixt7c.png)
 
 ## Other tools
 
@@ -45,9 +45,9 @@ Your AniList profile must be **public**.
 - **Finish List Early:** shows your ranking so far, ready to copy or download.
 - **Season and Year:** rank only the shows from one season or year.
 
-<!-- SCREENSHOT: Edit Sorted List window. Replace this comment with your image. -->
+![](https://files.catbox.moe/z9376p.png)
 
-<!-- SCREENSHOT: Final Ranking window with the copy and download buttons. Replace this comment with your image. -->
+![](https://files.catbox.moe/z6brlz.png)
 
 ## How the ranking works
 
