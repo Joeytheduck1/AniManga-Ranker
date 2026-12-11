@@ -468,6 +468,13 @@
         color: var(--text);
         font-weight: normal;
       }
+      .disclaimer {
+        flex-shrink: 0;
+        padding: 8px 16px 0;
+        text-align: center;
+        font-size: 11px;
+        color: var(--text-dim);
+      }
     </style>
   </head>
   <body>
@@ -566,6 +573,7 @@
           </div>
         </button>
       </div>
+      <footer class="disclaimer">AniManga Ranker is a fan-made tool and is not affiliated with, endorsed by, or connected to AniList. List data comes from the public AniList API.</footer>
     </div>
     </div>
 
@@ -663,9 +671,11 @@
         const comparisonPanel = document.querySelector(".comparison-panel");
         const headerHeight = header ? header.offsetHeight : 0;
         const controlPanelHeight = controlPanel ? controlPanel.offsetHeight : 0;
+        const disclaimer = document.querySelector(".disclaimer");
+        const disclaimerHeight = disclaimer ? disclaimer.offsetHeight : 0;
         const containerPadding = 40; // .container has 20px top + 20px bottom padding
         const extraMargins = 20;     // header/control-panel margins; adjust to fine-tune
-        const usedHeight = headerHeight + controlPanelHeight + containerPadding + extraMargins;
+        const usedHeight = headerHeight + controlPanelHeight + disclaimerHeight + containerPadding + extraMargins;
         comparisonPanel.style.height = (window.innerHeight - usedHeight) + "px";
         if (window.layoutPosterGrids) window.layoutPosterGrids();
       }
